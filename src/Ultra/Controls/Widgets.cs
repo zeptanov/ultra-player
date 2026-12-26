@@ -109,18 +109,15 @@ namespace Ultra.Controls
 
             if (!string.IsNullOrEmpty(Text))
             {
-                using (var f = Ui.Font(13f, FontStyle.Regular))
+                var f = Ui.Font(13f, FontStyle.Regular);
+                var textRect = new RectangleF(Ui.Pf(8), 0, w - Ui.Pf(12), h);
+                if (!string.IsNullOrEmpty(Glyph))
                 {
-                    var textRect = new RectangleF(Ui.Pf(8), 0, w - Ui.Pf(12), h);
-                    var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-                    if (!string.IsNullOrEmpty(Glyph))
-                    {
-                        Ico.Draw(g, Glyph, fg, Ui.Pf(10) + Ui.Pf(GlyphSize) / 2f, h / 2f, GlyphSize);
-                        textRect.X += Ui.Pf(GlyphSize) + Ui.Pf(10);
-                        textRect.Width -= Ui.Pf(GlyphSize) + Ui.Pf(10);
-                    }
-                    using (var b = new SolidBrush(fg)) g.DrawString(Text, f, b, textRect, sf);
+                    Ico.Draw(g, Glyph, fg, Ui.Pf(10) + Ui.Pf(GlyphSize) / 2f, h / 2f, GlyphSize);
+                    textRect.X += Ui.Pf(GlyphSize) + Ui.Pf(10);
+                    textRect.Width -= Ui.Pf(GlyphSize) + Ui.Pf(10);
                 }
+                g.DrawString(Text, f, Ui.Brush(fg), textRect, Ui.SfLeft);
             }
             else
             {
@@ -143,6 +140,9 @@ namespace Ultra.Controls
         public bool Big;                // seek bar: bigger hit area
         public Color? AccentOverride;
         public bool DarkSurface;        // drawn over dark video overlay → always light colors
+        public float TopPad;            // reserved area at the top (e.g. for the hover time bubble)
+        public bool ShowTimeBubble;     // render the hover preview pill inside this control (on top of the track)
+        public Func<double, string> BubbleText; // fraction (0..1) → label; default is time in seconds
         public event Action<double> ValueChangedWhileDragging;
         public event Action<double> ValueCommitted;
         public event Action<double> HoverChanged;
@@ -192,6 +192,8 @@ namespace Ultra.Controls
                 _dragging = true; _kbActive = false;
                 Focus();
                 double v = PosToValue(e.X);
+                float pad0 = ThumbRadius + 2;
+                HoverFraction = Math.Max(0, Math.Min(1, (e.X - pad0) / Math.Max(1, Width - pad0 * 2)));
                 Value = v;
                 ValueChangedWhileDragging?.Invoke(v);
                 Invalidate();
@@ -205,23 +207,27 @@ namespace Ultra.Controls
             _hover = true;
             float pad = ThumbRadius + 2;
             float w = Math.Max(1, Width - pad * 2);
-            HoverFraction = Math.Max(0, Math.Min(1, (e.X - pad) / w));
+            float nf = Math.Max(0, Math.Min(1, (e.X - pad) / w));
+            bool fracChanged = Math.Abs(nf - HoverFraction) > 0.0005f;
+            if (fracChanged) HoverFraction = nf;
             if (_dragging)
             {
                 double v = PosToValue(e.X);
-                Value = v;
-                ValueChangedWhileDragging?.Invoke(v);
+                if (Math.Abs(v - Value) > 0.00001) { Value = v; ValueChangedWhileDragging?.Invoke(v); }
                 Invalidate();
             }
-            HoverChanged?.Invoke(HoverFraction);
-            Invalidate();
+            else if (fracChanged)
+            {
+                HoverChanged?.Invoke(HoverFraction);
+                Invalidate();
+            }
             base.OnMouseMove(e);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             _hover = false;
-            if (!_dragging) { HoverFraction = -1; HoverChanged?.Invoke(-1); }
+            if (!_dragging && HoverFraction >= 0) { HoverFraction = -1; HoverChanged?.Invoke(-1); }
             Invalidate();
             base.OnMouseLeave(e);
         }
@@ -287,11 +293,11 @@ namespace Ultra.Controls
             var g = e.Graphics;
             Ui.HighQuality(g);
             var t = Theme.Current;
-            float cy = Height / 2f;
+            float cy = TopPad + (Height - TopPad) / 2f;
             float pad = ThumbRadius + 2;
             float w = Math.Max(1, Width - pad * 2);
             float x0 = pad, x1 = pad + w;
-            float th = TrackHeight * (Big ? 1f : 1f);
+            float th = TrackHeight;
             if (Big && (_hover || _dragging)) th += 1.5f;
 
             Color track = DarkSurface ? Color.FromArgb(70, 255, 255, 255) : t.Track;
@@ -306,36 +312,56 @@ namespace Ultra.Controls
             {
                 float sx = ValueToX(Secondary);
                 if (sx > x1) sx = x1;
-                Ui.FillRound(g, Ui.WithAlpha(accent, 70), new RectangleF(x0, cy - th / 2, Math.Max(0, sx - x0), th), th / 2);
+                if (sx > x0 + 0.5f)
+                    Ui.FillRound(g, Ui.WithAlpha(accent, 70), new RectangleF(x0, cy - th / 2, Math.Max(0, sx - x0), th), th / 2);
             }
+
+            float vx = ValueToX(Value);
 
             // Hover preview fill
             if (_hover && HoverFraction >= 0 && !_dragging)
             {
                 float hx = x0 + (float)HoverFraction * w;
-                if (hx > ValueToX(Value))
+                if (hx > vx)
                     Ui.FillRound(g, Ui.WithAlpha(accent, DarkSurface ? 60 : 55), new RectangleF(x0, cy - th / 2, hx - x0, th), th / 2);
             }
 
             // Active
-            float vx = ValueToX(Value);
-            if (vx > x0) Ui.FillRound(g, accent, new RectangleF(x0, cy - th / 2, vx - x0, th), th / 2);
+            if (vx > x0 + 0.5f) Ui.FillRound(g, accent, new RectangleF(x0, cy - th / 2, vx - x0, th), th / 2);
 
             // Thumb
-            if (ShowThumb && (Big ? (true) : true))
+            if (ShowThumb)
             {
                 float r = ThumbRadius;
                 if (Big && !_hover && !_dragging && !_kbActive) r = ThumbRadius * 0.85f;
                 if (_hover || _dragging || _kbActive) r = ThumbRadius + 1.5f;
-                Color thumbFill = DarkSurface ? Color.White : (Primary ? accent : accent);
-                using (var sb = new SolidBrush(DarkSurface ? Color.FromArgb(0, 0, 0, 0) : thumbFill)) { }
-                using (var b = new SolidBrush(thumbFill)) g.FillEllipse(b, vx - r, cy - r, r * 2, r * 2);
-                if (DarkSurface && _hover) { using (var b = new SolidBrush(Color.FromArgb(60, 255, 255, 255))) g.FillEllipse(b, vx - r - 4, cy - r - 4, r * 2 + 8, r * 2 + 8); }
+                Color thumbFill = DarkSurface ? Color.White : accent;
+                if (DarkSurface && _hover)
+                    g.FillEllipse(Ui.Brush(Color.FromArgb(60, 255, 255, 255)), vx - r - 4, cy - r - 4, r * 2 + 8, r * 2 + 8);
+                g.FillEllipse(Ui.Brush(thumbFill), vx - r, cy - r, r * 2, r * 2);
+            }
+
+            // Hover / drag time bubble, drawn inside the slider's own top padding so that
+            // it can never be covered by neighbouring controls or painted behind siblings.
+            if (ShowTimeBubble && (_hover || _dragging) && HoverFraction >= 0)
+            {
+                float frac = (float)HoverFraction;
+                string txt = BubbleText != null ? BubbleText(frac) : ((int)Math.Round(frac * Max)).ToString();
+                if (!string.IsNullOrEmpty(txt))
+                {
+                    var fnt = Ui.Font(11.5f, FontStyle.Bold);
+                    float tw = g.MeasureString(txt, fnt).Width + Ui.P(14);
+                    float hx = x0 + frac * w;
+                    float bx = Math.Max(2, Math.Min(Width - tw - 2, hx - tw / 2f));
+                    var br = new RectangleF(bx, 0, tw, Ui.P(20));
+                    Ui.FillRound(g, DarkSurface ? Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF) : t.Accent, br, br.Height / 2f);
+                    Ui.DrawText(g, txt, fnt, DarkSurface ? Color.FromArgb(0x16, 0x18, 0x1C) : t.OnAccent, br, Ui.SfCenter);
+                }
             }
 
             if (Focused && ShowFocusCues)
             {
-                Ui.StrokeRound(g, t.Accent, new RectangleF(0.5f, 1, Width - 1, Height - 2), Ui.Pf(4), 1.5f);
+                Ui.StrokeRound(g, t.Accent, new RectangleF(0.5f, TopPad, Width - 1, Height - TopPad - 1), Ui.Pf(4), 1.5f);
             }
         }
 
@@ -400,8 +426,8 @@ namespace Ultra.Controls
             if (Focused && ShowFocusCues) Ui.StrokeRound(g, t.Accent, new RectangleF(0, 0, Width - 1, Height - 1), Ui.Pf(8), 1.5f);
             if (!string.IsNullOrEmpty(Text))
             {
-                using (var f = Ui.Font(13.5f))
-                    Ui.DrawText(g, Text, f, Enabled ? t.Text : t.Text3, new RectangleF(r.Right + Ui.Pf(10), 0, Width - r.Right - Ui.Pf(10), Height), Ui.SfLeft);
+                var f = Ui.Font(13.5f);
+                Ui.DrawText(g, Text, f, Enabled ? t.Text : t.Text3, new RectangleF(r.Right + Ui.Pf(10), 0, Width - r.Right - Ui.Pf(10), Height), Ui.SfLeft);
             }
         }
     }
@@ -477,8 +503,8 @@ namespace Ultra.Controls
             if (Items.Length == 0) return;
             float iw = (float)Width / Items.Length;
             float inner = (Height - Ui.Pf(6)) / 2f;
-            using (var f = Ui.Font(12.5f, FontStyle.Regular))
-            using (var fb = Ui.Font(12.5f, FontStyle.Bold))
+            var f = Ui.Font(12.5f, FontStyle.Regular);
+            var fb = Ui.Font(12.5f, FontStyle.Bold);
             {
                 for (int i = 0; i < Items.Length; i++)
                 {
@@ -486,9 +512,7 @@ namespace Ultra.Controls
                     bool sel = i == SelectedIndex;
                     if (sel) Ui.FillRound(g, t.Accent, r, inner);
                     else if (i == _hover && Enabled) Ui.FillRound(g, Ui.WithAlpha(t.Text, 16), r, inner);
-                    var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-                    using (var b = new SolidBrush(sel ? t.OnAccent : t.Text))
-                        g.DrawString(Items[i], sel ? fb : f, b, r, sf);
+                    g.DrawString(Items[i], sel ? fb : f, Ui.Brush(sel ? t.OnAccent : t.Text), r, Ui.SfCenter);
                 }
             }
             if (Focused && ShowFocusCues) Ui.StrokeRound(g, t.Accent, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), outer, 1.5f);
@@ -528,12 +552,47 @@ namespace Ultra.Controls
             AutoScroll = true;
             BackColor = Color.Transparent;
         }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var c = BackColor.A < 255 ? Theme.Current.Surface : BackColor;
+            e.Graphics.Clear(c);
+        }
+
+        private double _wheelAcc;
+
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            int delta = -Math.Sign(e.Delta) * Ui.P(60);
-            int y = Math.Max(0, Math.Min(Math.Max(0, (int)AutoScrollMinSize.Height - ClientSize.Height), -AutoScrollPosition.Y + delta));
+            HandleWheelDelta(e.Delta);
+            var h = e as HandledMouseEventArgs;
+            if (h != null) h.Handled = true;
+        }
+
+        /// <summary>Applies a raw WM_MOUSEWHEEL delta (120 units = one notch).</summary>
+        public void HandleWheelDelta(int delta)
+        {
+            if (delta == 0) return;
+            // Scale by the actual wheel delta: fast spins arrive as large multiples of 120,
+            // precision touchpads and smooth-scroll drivers send a burst of small deltas —
+            // accumulate both so one notch always equals the same travel.
+            _wheelAcc += delta / 120.0 * Ui.P(72);
+            int d = (int)Math.Truncate(_wheelAcc);
+            if (d != 0) { _wheelAcc -= d; ScrollBy(-d); }
+        }
+
+        /// <summary>Scrolls by delta pixels and forces a clean repaint of the uncovered strip.</summary>
+        public void ScrollBy(int delta)
+        {
+            int max = Math.Max(0, AutoScrollMinSize.Height - ClientSize.Height);
+            if (max <= 0) return;
+            int cur = -AutoScrollPosition.Y;
+            int y = Math.Max(0, Math.Min(max, cur + delta));
+            if (y == cur) return;
+            // AutoScrollPosition scrolls natively; one full invalidation repaints the uncovered strip.
+            // No synchronous Update() here: smooth-scroll drivers deliver a burst of micro-deltas,
+            // and forcing a paint per message would defeat their smoothness.
             AutoScrollPosition = new Point(0, y);
-            base.OnMouseWheel(e);
+            Invalidate(true);
         }
     }
 
@@ -564,21 +623,21 @@ namespace Ultra.Controls
             if (tip.TipText == text && tip.Visible && tip._smallPill) { tip.Invalidate(); return; }
             tip.TipText = text;
             tip._smallPill = true;
-            using (var f = Ui.Font(12f))
-            using (var bmp = new Bitmap(1, 1))
-            using (var g = Graphics.FromImage(bmp))
+            var f = Ui.Font(12f);
+            int w, h;
+            using (var g = Graphics.FromHwnd(IntPtr.Zero))
             {
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
                 var sz = g.MeasureString(text, f, 1000, Ui.SfLeft);
-                int w = (int)Math.Ceiling(sz.Width) + Ui.P(18), h = Ui.P(26);
-                var scr = Screen.FromRectangle(screenAnchor).WorkingArea;
-                int x = screenAnchor.Left + screenAnchor.Width / 2 - w / 2;
-                int y = screenAnchor.Top - h - Ui.P(8);
-                if (y < scr.Top && belowIfNoSpace) y = screenAnchor.Bottom + Ui.P(8);
-                x = Math.Max(scr.Left + 4, Math.Min(scr.Right - w - 4, x));
-                y = Math.Max(scr.Top + 4, Math.Min(scr.Bottom - h - 4, y));
-                tip.Bounds = new Rectangle(x, y, w, h);
+                w = (int)Math.Ceiling(sz.Width) + Ui.P(18); h = Ui.P(26);
             }
+            var scr = Screen.FromRectangle(screenAnchor).WorkingArea;
+            int x = screenAnchor.Left + screenAnchor.Width / 2 - w / 2;
+            int y = screenAnchor.Top - h - Ui.P(8);
+            if (y < scr.Top && belowIfNoSpace) y = screenAnchor.Bottom + Ui.P(8);
+            x = Math.Max(scr.Left + 4, Math.Min(scr.Right - w - 4, x));
+            y = Math.Max(scr.Top + 4, Math.Min(scr.Bottom - h - 4, y));
+            var nb = new Rectangle(x, y, w, h);
+            if (tip.Bounds != nb) tip.Bounds = nb;
             using (var p = Ui.Round(new RectangleF(0, 0, tip.Width, tip.Height), tip.Height / 2f)) tip.Region = new Region(p);
             tip.Invalidate();
             if (!tip.Visible) tip.Show();
@@ -596,9 +655,7 @@ namespace Ultra.Controls
             var g = e.Graphics; Ui.HighQuality(g);
             Ui.FillRound(g, Color.FromArgb(0xF2, 0x24, 0x27, 0x2F), new RectangleF(0, 0, Width, Height), Height / 2f);
             Ui.StrokeRound(g, Color.FromArgb(0x40, 0x44, 0x4D), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Height / 2f, 1f);
-            using (var f = Ui.Font(12f))
-            using (var b = new SolidBrush(Color.FromArgb(0xF0, 0xF1, 0xF4)))
-                g.DrawString(TipText, f, b, new RectangleF(Ui.Pf(9), 0, Width - Ui.Pf(18), Height), Ui.SfCenter);
+            g.DrawString(TipText, Ui.Font(12f), Ui.Brush(Color.FromArgb(0xF0, 0xF1, 0xF4)), new RectangleF(Ui.Pf(9), 0, Width - Ui.Pf(18), Height), Ui.SfCenter);
         }
     }
 }

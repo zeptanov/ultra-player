@@ -19,10 +19,6 @@ namespace Ultra.Controls
         public bool AudioStyle;
         public bool Compact;          // narrow layout
         public bool ShowDownload, ShowShot;
-        private float _hoverSeekX = -1;
-        private bool _outerHover;
-        private Timer _hoverPoll;
-        private bool _lastSeekHoverActive;
 
         public ControlBar(MainForm main)
         {
@@ -33,10 +29,14 @@ namespace Ultra.Controls
 
             LblCur = MakeLabel(false);
             LblDur = MakeLabel(true);
-            Seek = new Slider { Max = 100, Value = 0, Height = Ui.P(22), DarkSurface = true, Big = true, ThumbRadius = Ui.Pf(6), TrackHeight = Ui.Pf(4), TabStop = true };
+            Seek = new Slider { Max = 100, Value = 0, Height = Ui.P(38), DarkSurface = true, Big = true, ThumbRadius = Ui.Pf(6), TrackHeight = Ui.Pf(4), TabStop = true, TopPad = Ui.Pf(16), ShowTimeBubble = true };
+            Seek.BubbleText = f =>
+            {
+                double dur = _main.Player != null ? _main.Player.Duration : 0;
+                return dur > 0 ? Fmt.Time(f * dur) : "";
+            };
             Seek.ValueChangedWhileDragging += v => _main.ActSeekDrag(v);
             Seek.ValueCommitted += v => _main.ActSeekCommit(v);
-            Seek.HoverChanged += f => { _hoverSeekX = f >= 0 ? (float)((Seek.Width - (Seek.ThumbRadius + 2) * 2) * f + (Seek.ThumbRadius + 2)) : -1; Invalidate(); };
             VolumeSlider = new Slider { Max = 130, Value = 100, Height = Ui.P(18), DarkSurface = true, ThumbRadius = Ui.Pf(5), TrackHeight = Ui.Pf(3), ShowThumb = false, TabStop = true, TooltipText = "Громкость" };
             VolumeSlider.ValueChangedWhileDragging += v => _main.ActSetVolume(v, false);
             VolumeSlider.ValueCommitted += v => _main.ActSetVolume(v, true);
@@ -68,48 +68,21 @@ namespace Ultra.Controls
             Controls.Add(Seek); Controls.Add(VolumeSlider); Controls.Add(LblCur); Controls.Add(LblDur);
             // Seek shows its own time bubble on hover; a second tooltip would overlap it.
             AttachTip(VolumeSlider, null, () => "Громкость: " + (int)Math.Round(VolumeSlider.Value) + "%");
-
-            _outerHover = false;
-            _hoverPoll = new Timer { Interval = 120 };
-            _hoverPoll.Tick += (s, e) =>
-            {
-                // Overlay only: show bar on mouse movement near bottom; keep visible while cursor is over bar
-                if (!Visible || AudioStyle || !IsHandleCreated) return;
-                bool over = PointerOverBar(out Point client);
-                if (over != _outerHover) { _outerHover = over; _main.NotifyOverlayHover(over); }
-            };
-            _hoverPoll.Start();
         }
 
-        public bool PointerOverBar(out Point client)
+        // Overlay reveal is driven by mouse movement over the video surface (VideoSurface.OnMouseMove).
+        // While the cursor rests on the bar we simply keep the overlay pinned — no polling timer needed,
+        // which removes the constant 8 Hz RectangleToScreen/PointToScreen churn on the UI thread.
+        protected override void OnMouseEnter(EventArgs e)
         {
-            client = Point.Empty;
-            if (!IsHandleCreated) return false;
-            var pt = Cursor.Position;
-            var scr = RectangleToScreen(ClientRectangle);
-            if (scr.Contains(pt))
-            {
-                client = pt;
-                client.Offset(-scr.X, -scr.Y);
-                return true;
-            }
-            // bottom hot zone: 64px above the bar bottom for the mouse movement reveal
-            var f = FindForm();
-            if (f != null)
-            {
-                var fscr = f.RectangleToScreen(f.ClientRectangle);
-                var barScreen = RectangleToScreen(new Rectangle(0, 0, Width, Height));
-                int hotH = Ui.P(70);
-                var hot = new Rectangle(fscr.X + Ui.P(8), barScreen.Top - (hotH - barScreen.Height), fscr.Width - Ui.P(16), hotH);
-                if (hot.Contains(pt))
-                {
-                    var rel = pt;
-                    rel.Offset(-barScreen.X, -barScreen.Y);
-                    client = rel;
-                    return true;
-                }
-            }
-            return false;
+            base.OnMouseEnter(e);
+            if (!AudioStyle && _main != null) _main.NotifyOverlayHover(true);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (!AudioStyle && _main != null) _main.NotifyOverlayHover(false);
         }
 
         private Label MakeLabel(bool right)
@@ -183,8 +156,9 @@ namespace Ultra.Controls
         {
             int W = Width, H = Height;
             if (W <= 0 || H <= 0) return; // not laid out by the form yet
-            int pad = AudioStyle && !Compact ? Ui.P(36) : Ui.P(14);
-            int bottomPad = AudioStyle && !Compact ? Ui.P(18) : Ui.P(10);
+            bool audio = AudioStyle;
+            int pad = audio && !Compact ? Ui.P(36) : Ui.P(14);
+            int bottomPad = audio && !Compact ? Ui.P(18) : Ui.P(8);
             var t = Theme.Current;
 
             if (Compact)
@@ -195,6 +169,7 @@ namespace Ultra.Controls
                 int cRow1Y = Ui.P(6);
                 int cRow2Size = Math.Min(H - Ui.P(34), Ui.P(38));
                 int cRow2Y = Math.Max(cRow1Y + cSeekH + Ui.P(2), H - bottomPad - cRow2Size - Ui.P(2));
+                Seek.TopPad = 0; Seek.ShowTimeBubble = false;
                 LblCur.Visible = true; LblDur.Visible = true;
                 LblCur.Bounds = new Rectangle(Ui.P(8), cRow1Y + Ui.P(1), cTimeW, cSeekH);
                 LblDur.Bounds = new Rectangle(W - Ui.P(8) - cTimeW, cRow1Y + Ui.P(1), cTimeW, cSeekH);
@@ -210,60 +185,59 @@ namespace Ultra.Controls
                 return;
             }
 
-            int rowH = AudioStyle ? Ui.P(44) : Ui.P(34);
+            bool narrow = W < Ui.P(640);
+            int rowH = audio ? Ui.P(44) : Ui.P(34);
             int cyB = H - bottomPad - rowH / 2;
             int size = rowH;
 
             // Right cluster (from right to left)
             float x = W - pad;
-            var shown = new System.Collections.Generic.List<Control>();
-            bool PlaylistBtn = _main.PlaylistVisible;
             void Place(Control c, bool vis, int w = -1, int h = -1)
             {
                 if (!vis) { c.Visible = false; return; }
                 c.Visible = true;
                 int cw = w > 0 ? w : size, ch = h > 0 ? h : size;
-                c.Bounds = new Rectangle((int)(x - cw), (int)(cyB - ch / 2f), cw, ch);
+                var rc = new Rectangle((int)(x - cw), (int)(cyB - ch / 2f), cw, ch);
+                if (c.Bounds != rc) c.Bounds = rc;
                 x -= cw + Ui.P(2);
-                shown.Add(c);
             }
 
-            bool narrow = W < Ui.P(640);
             Place(BtnPip, false);
             Place(BtnQueueClose, false);
             Place(BtnFull, !narrow);
             Place(BtnMore, true);
             Place(BtnShot, ShowShot && !narrow);
             Place(BtnDownload, ShowDownload && _main.CurrentIsOnline && !narrow);
-            Place(BtnSpeed, !narrow || AudioStyle);
-            Place(BtnSubs, !AudioStyle && !narrow);
-            Place(BtnAudio, !AudioStyle && !narrow);
+            Place(BtnSpeed, !narrow || audio);
+            Place(BtnSubs, !audio && !narrow);
+            Place(BtnAudio, !audio && !narrow);
             // Volume cluster
-            if (!narrow || AudioStyle)
+            if (!narrow || audio)
             {
                 int volW = Ui.P(76);
                 x -= volW;
                 VolumeSlider.Visible = true;
-                VolumeSlider.Bounds = new Rectangle((int)x, (int)(cyB - Ui.P(9)), volW, Ui.P(18));
+                var vr = new Rectangle((int)x, (int)(cyB - Ui.P(9)), volW, Ui.P(18));
+                if (VolumeSlider.Bounds != vr) VolumeSlider.Bounds = vr;
                 x -= size + Ui.P(4);
-                BtnMute.Visible = true; BtnMute.Bounds = new Rectangle((int)x, (int)(cyB - size / 2f), size, size);
+                BtnMute.Visible = true;
+                var mr = new Rectangle((int)x, (int)(cyB - size / 2f), size, size);
+                if (BtnMute.Bounds != mr) BtnMute.Bounds = mr;
                 x -= Ui.P(4);
-            }
-            else { VolumeSlider.Visible = false; BtnMute.Visible = true; BtnMute.Bounds = new Rectangle((int)(x - size), (int)(cyB - size / 2f), size, size); x -= size + Ui.P(2); }
-            if (AudioStyle)
-            {
-                Place(BtnShuffle, !narrow);
-                Place(BtnRepeat, true);
             }
             else
             {
-                BtnShuffle.Visible = false; BtnRepeat.Visible = false;
+                VolumeSlider.Visible = false; BtnMute.Visible = true;
+                var mr = new Rectangle((int)(x - size), (int)(cyB - size / 2f), size, size);
+                if (BtnMute.Bounds != mr) BtnMute.Bounds = mr;
+                x -= size + Ui.P(2);
             }
             Place(BtnList, true);
 
-            // Center cluster
+            // Center transport cluster: try full set, then drop optional keys until it fits
+            // between the left edge and the right cluster — buttons never overlap each other.
             var center = new System.Collections.Generic.List<(Control c, int w, int h)>();
-            if (AudioStyle)
+            if (audio)
             {
                 center.Add((BtnShuffle, size, size));
                 center.Add((BtnPrev, size, size));
@@ -282,30 +256,52 @@ namespace Ultra.Controls
                 center.Add((BtnNext, size, size));
             }
             int gap = Ui.P(4);
-            int total = 0;
-            foreach (var it in center) total += it.w + gap;
-            total -= gap;
+            int Total() { int s = 0; foreach (var it in center) s += it.w + gap; return Math.Max(0, s - gap); }
             float maxRight = x - Ui.P(8);
+            float avail = Math.Max(0, maxRight - pad);
+            if (narrow)
+            {
+                int si = center.FindIndex(it => it.c == BtnShuffle); if (si >= 0) center.RemoveAt(si);
+                int ri = center.FindIndex(it => it.c == BtnRepeat); if (ri >= 0) center.RemoveAt(ri);
+            }
+            while (center.Count > 3 && Total() > avail)
+            {
+                // Drop secondary controls first (±10 s), never touch prev/play/next.
+                int idx = center.FindIndex(it => it.c == BtnShuffle || it.c == BtnRepeat);
+                if (idx < 0) idx = center.FindIndex(it => it.c == BtnBack10 || it.c == BtnFwd10);
+                if (idx < 0) break;
+                center.RemoveAt(idx);
+            }
+            int total = Total();
             float cx = W / 2f;
             if (cx + total / 2f > maxRight) cx = maxRight - total / 2f;
             if (cx - total / 2f < pad) cx = pad + total / 2f;
             float sx = cx - total / 2f;
+            foreach (var c in new Control[] { BtnShuffle, BtnPrev, BtnBack10, BtnPlay, BtnFwd10, BtnNext, BtnRepeat }) c.Visible = false;
             foreach (var it in center)
             {
                 it.c.Visible = true;
-                it.c.Bounds = new Rectangle((int)sx, (int)(cyB - it.h / 2f), it.w, it.h);
+                var rc = new Rectangle((int)sx, (int)(cyB - it.h / 2f), it.w, it.h);
+                if (it.c.Bounds != rc) it.c.Bounds = rc;
                 sx += it.w + gap;
             }
 
-            // Seek row
-            int seekH = Ui.P(22);
-            int seekY = AudioStyle ? Ui.P(10) : (cyB - Ui.P(22) - seekH / 2 + Ui.P(4));
-            int timeW = AudioStyle ? Ui.P(48) : Ui.P(46);
+            // Seek row: the slider owns a reserved top band for its hover time bubble,
+            // so the bubble is drawn inside the seek control and cannot collide with the buttons.
+            int seekH = Ui.P(38);
+            int bubbleBand = seekH - Ui.P(22);
+            Seek.TopPad = bubbleBand; Seek.ShowTimeBubble = true;
+            int seekY = audio ? Ui.P(6) : Ui.P(4);
+            int timeW = audio ? Ui.P(48) : Ui.P(46);
             LblCur.Visible = true; LblDur.Visible = true; Seek.Visible = true;
-            LblCur.Bounds = new Rectangle(pad, seekY - 1, timeW, seekH + 2);
-            LblDur.Bounds = new Rectangle(W - pad - timeW, seekY - 1, timeW, seekH + 2);
-            Seek.Bounds = new Rectangle(pad + timeW + Ui.P(4), seekY, W - 2 * pad - 2 * timeW - Ui.P(8), seekH);
+            var cr = new Rectangle(pad, seekY + bubbleBand, timeW, Ui.P(22));
+            var dr = new Rectangle(W - pad - timeW, seekY + bubbleBand, timeW, Ui.P(22));
+            var sr = new Rectangle(pad + timeW + Ui.P(4), seekY, Math.Max(Ui.P(40), W - 2 * pad - 2 * timeW - Ui.P(8)), seekH);
+            if (LblCur.Bounds != cr) LblCur.Bounds = cr;
+            if (LblDur.Bounds != dr) LblDur.Bounds = dr;
+            if (Seek.Bounds != sr) Seek.Bounds = sr;
             LblCur.BringToFront(); LblDur.BringToFront();
+            Seek.BringToFront();
         }
 
         protected override void OnResize(EventArgs e)
@@ -400,32 +396,6 @@ namespace Ultra.Controls
                 // Floating glass pill: soft dark translucent surface + hairline light border.
                 Ui.FillRound(g, Color.FromArgb(0xF0, 0x10, 0x12, 0x17), full, Ui.Pf(20));
                 Ui.StrokeRound(g, Color.FromArgb(30, 255, 255, 255), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(20), 1f);
-            }
-            // Seek hover preview
-            if (Seek.Visible && _hoverSeekX >= 0 && Seek.Max > 0 && _main.Player.Duration > 0)
-            {
-                double f = (_hoverSeekX - (Seek.ThumbRadius + 2)) / Math.Max(1, Seek.Width - (Seek.ThumbRadius + 2) * 2);
-                f = Math.Max(0, Math.Min(1, f));
-                double sec = f * _main.Player.Duration;
-                string txt = Fmt.Time(sec);
-                using (var fnt = Ui.Font(11.5f, FontStyle.Bold))
-                {
-                    float tw = g.MeasureString(txt, fnt).Width + Ui.P(14);
-                    float bx = Math.Max(4, Math.Min(Width - tw - 4, Seek.Left + _hoverSeekX - tw / 2f));
-                    var br = new RectangleF(bx, 1, tw, Ui.P(20));
-                    Ui.FillRound(g, AudioStyle ? t.Accent : Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF), br, br.Height / 2f);
-                    Ui.DrawText(g, txt, fnt, AudioStyle ? t.OnAccent : Color.FromArgb(0x16, 0x18, 0x1C), br, Ui.SfCenter);
-                }
-            }
-            if (BtnSpeed.Visible && BtnSpeed.Active && !AudioStyle && BtnSpeed.Focused)
-            {
-                using (var f = Ui.Font(11f, FontStyle.Bold))
-                {
-                    string txt = _main.Player.Speed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "×";
-                    var r = new RectangleF(BtnSpeed.Left - Ui.P(4), 1, BtnSpeed.Width + Ui.P(8), Ui.P(18));
-                    Ui.FillRound(g, Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF), r, r.Height / 2f);
-                    Ui.DrawText(g, txt, f, Color.FromArgb(0x16, 0x18, 0x1C), r, Ui.SfCenter);
-                }
             }
         }
     }

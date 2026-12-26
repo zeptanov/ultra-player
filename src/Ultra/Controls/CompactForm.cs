@@ -36,7 +36,7 @@ namespace Ultra.Controls
 
         public void ShowCompact(Rectangle bounds)
         {
-            Ui.Scale = Math.Max(1f, GetDpi() / 96f);
+            Ui.SetDpi(Math.Max(1f, GetDpi() / 96f));
             Bounds = bounds;
             _tick.Start();
             Show();
@@ -214,15 +214,12 @@ namespace Ultra.Controls
             // Texts
             float tx = Ui.P(98);
             float tw = W - tx - Ui.P(16);
-            using (var f = Ui.Font(13.5f, FontStyle.Bold))
-                Ui.DrawText(g, _main.CompactTitle ?? "Нет трека", f, t.Text, new RectangleF(tx, Ui.P(16), tw, Ui.P(22)), Ui.SfLeft);
-            using (var f = Ui.Font(12.5f))
-                Ui.DrawText(g, _main.CompactArtist ?? "", f, t.Text2, new RectangleF(tx, Ui.P(38), tw, Ui.P(20)), Ui.SfLeft);
-            using (var f = Ui.Font(11.5f))
-            {
-                string tt = Fmt.Time(p != null ? p.Time : 0) + " / " + (p != null && p.Duration > 0 ? Fmt.Time(p.Duration) : "--:--");
-                Ui.DrawText(g, tt, f, t.Text3, new RectangleF(tx, Ui.P(80), tw, Ui.P(16)), Ui.SfLeft);
-            }
+            var fTitle = Ui.Font(13.5f, FontStyle.Bold);
+            Ui.DrawText(g, _main.CompactTitle ?? "Нет трека", fTitle, t.Text, new RectangleF(tx, Ui.P(16), tw, Ui.P(22)), Ui.SfLeft);
+            var fArtist = Ui.Font(12.5f);
+            Ui.DrawText(g, _main.CompactArtist ?? "", fArtist, t.Text2, new RectangleF(tx, Ui.P(38), tw, Ui.P(20)), Ui.SfLeft);
+            string tt = Fmt.Time(p != null ? p.Time : 0) + " / " + (p != null && p.Duration > 0 ? Fmt.Time(p.Duration) : "--:--");
+            Ui.DrawText(g, tt, Ui.Font(11.5f), t.Text3, new RectangleF(tx, Ui.P(80), tw, Ui.P(16)), Ui.SfLeft);
 
             // Progress
             float padT = Ui.Pf(7);

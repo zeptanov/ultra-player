@@ -106,14 +106,14 @@ namespace Ultra.Controls
             var mark = new RectangleF(Ui.Pf(14), cy - markSize / 2, markSize, markSize);
             Ui.FillRound(g, t.Accent, mark, Ui.Pf(6));
             Ico.Draw(g, Ico.Play, t.OnAccent, mark.X + mark.Width / 2f + Ui.Pf(0.5f), mark.Y + mark.Height / 2f, Ui.Pf(15));
-            using (var fb = Ui.Font(12.5f, FontStyle.Bold))
+            var fb = Ui.Font(12.5f, FontStyle.Bold);
                 Ui.DrawText(g, "Ultra", fb, t.TitleBarText, new RectangleF(mark.Right + Ui.Pf(8), 0, Ui.Pf(60), Height), Ui.SfLeft);
 
             // Current title
             string title = _main.WindowTitleText;
             if (!string.IsNullOrEmpty(title))
             {
-                using (var f = Ui.Font(12.5f))
+                var f = Ui.Font(12.5f);
                     Ui.DrawText(g, title, f, t.TitleBarText2, _titleR, Ui.SfLeft);
             }
 

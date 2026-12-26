@@ -356,7 +356,7 @@ namespace Ultra.Controls
                 _video.Bounds = content;
                 _video.SendToBack();
                 int bw = Math.Min(Math.Max(Ui.P(200), content.Width - Ui.P(20)), Ui.P(1100));
-                _videoBar.SetBounds(content.X + (content.Width - bw) / 2, content.Bottom - Ui.P(74), bw, Ui.P(66));
+                _videoBar.SetBounds(content.X + (content.Width - bw) / 2, content.Bottom - Ui.P(98), bw, Ui.P(90));
                 _videoBar.Visible = _overlayVisible;
                 if (_overlayVisible) _videoBar.BringToFront();
             }
@@ -398,6 +398,7 @@ namespace Ultra.Controls
         private void HideOverlay()
         {
             _overlayVisible = false;
+            _overlayHover = false;
             if (!_compactMode) _videoBar.Visible = false;
             _cursorHidden = false;
             _video.HideCursor = false;
@@ -412,6 +413,15 @@ namespace Ultra.Controls
                 return;
             }
             var p = Player;
+            // Keep the overlay pinned while the cursor is anywhere on the floating bar (including its
+            // child buttons/slider). Done in the already-running overlay timer — no extra polling timer.
+            bool overBar = false;
+            if (_overlayVisible && _videoBar.Visible && _videoBar.Width > 0)
+            {
+                var cp = PointToClient(Cursor.Position);
+                overBar = _videoBar.Bounds.Contains(cp);
+            }
+            _overlayHover = overBar;
             bool stay = _overlayHover || p == null || p.Paused || p.Ended || p.Buffering || p.Seeking
                         || _videoBar.Seek.Dragging || _videoBar.VolumeSlider.Dragging
                         || Control.MouseButtons != MouseButtons.None;
@@ -550,8 +560,36 @@ namespace Ultra.Controls
                 {
                     if (_f._kbMode) _f._kbMode = false;
                 }
+                if (m.Msg == 0x020A /*WM_MOUSEWHEEL*/ && _f.TryRouteWheel(ref m)) return true;
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Routes wheel messages to the scrollable panel under the cursor. Windows sends WM_MOUSEWHEEL
+        /// to the focused control, so without this the settings/queue panels only scroll when they happen
+        /// to own the focus — hovering a label or button silently swallowed the wheel.
+        /// </summary>
+        private bool TryRouteWheel(ref Message m)
+        {
+            if (_compactMode || !IsHandleCreated) return false;
+            int delta = unchecked((short)((long)m.WParam >> 16));
+            if (delta == 0) return false;
+            int sx = unchecked((short)(long)m.LParam);
+            int sy = unchecked((short)((long)m.LParam >> 16));
+            var pt = PointToClient(new Point(sx, sy));
+            if (!ClientRectangle.Contains(pt)) return false;
+            if (_settingsVisible && _settingsPanel.Visible && _settingsPanel.Bounds.Contains(pt))
+            {
+                _settingsPanel.HandleWheelDelta(delta);
+                return true;
+            }
+            if (_playlistVisible && _queuePanel.Visible && _queuePanel.Bounds.Contains(pt))
+            {
+                _queuePanel.HandleWheelDelta(delta);
+                return true;
+            }
+            return false;
         }
 
         protected override void OnDpiChanged(DpiChangedEventArgs e)

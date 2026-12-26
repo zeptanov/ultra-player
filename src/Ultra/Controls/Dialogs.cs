@@ -117,7 +117,7 @@ namespace Ultra.Controls
             using (var pen = new Pen(t.BorderStrong, 1f))
             using (var p = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(14)))
                 g.DrawPath(pen, p);
-            using (var f = Ui.Font(15.5f, FontStyle.Bold))
+            var f = Ui.Font(15.5f, FontStyle.Bold);
                 Ui.DrawText(g, TitleText, f, t.Text, new RectangleF(Ui.P(24), Ui.P(10), Width - Ui.P(80), Ui.P(36)), Ui.SfLeft);
             OnPaintBody(g, t);
         }
@@ -275,13 +275,14 @@ namespace Ultra.Controls
             _btnDetails.Click += (s, e) => { if (!string.IsNullOrEmpty(_log)) main.ShowLogDialog("Подробности", _log); };
             Controls.Add(_btnDetails);
 
+            // Marquee only ticks while an indeterminate progress is actually visible.
             _marquee = new Timer { Interval = 30 };
             _marquee.Tick += (s, e) =>
             {
+                if (!Visible || CurrentState != State.Busy || _progress >= 0) { _marquee.Stop(); return; }
                 _marqueePos += 0.025f; if (_marqueePos > 1f) _marqueePos = 0f;
-                if (Visible && CurrentState == State.Busy) Invalidate();
+                Invalidate();
             };
-            _marquee.Start();
 
             BtnClose.SendToBack();
             FinishLayout();
@@ -307,13 +308,14 @@ namespace Ultra.Controls
         {
             CurrentState = State.Busy; _busyText = text ?? ""; _progress = percent; _log = "";
             Relayout(); Invalidate();
-            if (!string.IsNullOrEmpty(text) && text.Contains("%")) { }
+            if (_progress < 0 && Visible && !_marquee.Enabled) _marquee.Start();
         }
 
         public void SetProgress(string text, int percent)
         {
             _busyText = text ?? ""; _progress = percent;
             if (CurrentState != State.Busy) { SetBusy(text, percent); return; }
+            if (_progress >= 0 && _marquee.Enabled) _marquee.Stop();
             Invalidate();
         }
 
@@ -324,6 +326,7 @@ namespace Ultra.Controls
             _lblErrorHint.Text = hint ?? "";
             _lblError.Visible = true; _lblErrorHint.Visible = !string.IsNullOrEmpty(hint); _btnDetails.Visible = _log.Length > 0;
             _btnOpen.SetText("Повторить");
+            if (_marquee.Enabled) _marquee.Stop();
             Relayout(); Invalidate();
             _input.Box.Focus(); _input.Box.SelectAll();
         }
@@ -331,6 +334,7 @@ namespace Ultra.Controls
         public void ResetToInput(string prefill = null)
         {
             CurrentState = State.Input; _log = ""; _busyText = ""; _progress = -1;
+            if (_marquee.Enabled) _marquee.Stop();
             _lblError.Visible = false; _lblErrorHint.Visible = false; _btnDetails.Visible = false;
             _btnOpen.SetText("Открыть");
             if (prefill != null) _input.Box.Text = prefill;
@@ -435,14 +439,14 @@ namespace Ultra.Controls
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            if (CurrentState == State.Busy && CurrentState == State.Busy)
+            if (CurrentState == State.Busy)
             {
-                using (var f = Ui.Font(14f, FontStyle.Bold))
-                    Ui.DrawText(e.Graphics, _busyText, f, Theme.Current.Text, new RectangleF(Ui.P(24), _busyTextY, Width - Ui.P(48), Ui.P(26)), Ui.SfLeft);
+                var fBusy = Ui.Font(14f, FontStyle.Bold);
+                Ui.DrawText(e.Graphics, _busyText, fBusy, Theme.Current.Text, new RectangleF(Ui.P(24), _busyTextY, Width - Ui.P(48), Ui.P(26)), Ui.SfLeft);
                 if (_progress >= 0)
                 {
-                    using (var f = Ui.Font(12f))
-                        Ui.DrawText(e.Graphics, _progress + "%", f, Theme.Current.Text3, new RectangleF(Ui.P(24), _busyTextY, Width - Ui.P(48), Ui.P(26)), Ui.SfRight);
+                    var fPct = Ui.Font(12f);
+                    Ui.DrawText(e.Graphics, _progress + "%", fPct, Theme.Current.Text3, new RectangleF(Ui.P(24), _busyTextY, Width - Ui.P(48), Ui.P(26)), Ui.SfRight);
                 }
             }
         }
@@ -463,8 +467,11 @@ namespace Ultra.Controls
         private readonly int _pad = Ui.P(4);
         private int _scroll;
         private int _contentH;
+        private int _measuredW = -1, _measuredH = -1;
         private readonly List<int> _heights = new List<int>();
         private readonly List<string> _wrappedValues = new List<string>();
+        private static readonly StringFormat Sk = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        private static readonly StringFormat Sv = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord };
 
         public InfoBody(List<KeyValuePair<string, string>> rows)
         {
@@ -475,11 +482,12 @@ namespace Ultra.Controls
 
         private void Measure()
         {
+            if (_measuredW == Width && _measuredH == Height && _heights.Count == _rows.Count) return;
+            _measuredW = Width; _measuredH = Height;
             _heights.Clear();
             _wrappedValues.Clear();
-            var t = Theme.Current;
-            using (var fv = Ui.Font(13.5f))
-            using (var g = CreateGraphics())
+            var fv = Ui.Font(13.5f);
+            using (var g = Graphics.FromHwnd(IntPtr.Zero))
             {
                 float maxTextW = Math.Max(40, Width - _keyW - _pad * 2 - (Overflow ? Ui.P(10) : 0));
                 foreach (var r in _rows)
@@ -493,7 +501,8 @@ namespace Ultra.Controls
             int total = 0;
             foreach (var h in _heights) total += h;
             _contentH = total + _pad * 2;
-            Overflow = _contentH > Height;
+            bool newOverflow = _contentH > Height;
+            if (newOverflow != Overflow) { Overflow = newOverflow; _measuredW = -1; Measure(); return; }
             MaxScroll = Math.Max(0, _contentH - Height);
             if (_scroll > MaxScroll) _scroll = MaxScroll;
         }
@@ -502,12 +511,20 @@ namespace Ultra.Controls
         public int MaxScroll { get; private set; }
         public int ContentHeight => _contentH;
 
-        protected override void OnResize(EventArgs e) { base.OnResize(e); Measure(); }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); _measuredW = -1; Measure(); }
+        private double _wheelAcc;
+
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            _scroll = Math.Max(0, Math.Min(MaxScroll, _scroll - Math.Sign(e.Delta) * Ui.P(48)));
-            Invalidate();
-            base.OnMouseWheel(e);
+            _wheelAcc += e.Delta / 120.0 * Ui.P(48);
+            int d = (int)Math.Truncate(_wheelAcc);
+            if (d != 0)
+            {
+                _wheelAcc -= d;
+                int ns = Math.Max(0, Math.Min(MaxScroll, _scroll - d));
+                if (ns != _scroll) { _scroll = ns; Invalidate(); }
+            }
+            var h = e as HandledMouseEventArgs; if (h != null) h.Handled = true;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -518,20 +535,18 @@ namespace Ultra.Controls
             g.Clear(t.Surface);
             Measure();
             int y = _pad - _scroll;
-            using (var fk = Ui.Font(12.5f))
-            using (var fv = Ui.Font(13.5f))
-            using (var sk = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-            using (var sv = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord })
-            using (var bk = new SolidBrush(t.Text3))
-            using (var bv = new SolidBrush(t.Text))
+            var fk = Ui.Font(12.5f);
+            var fv = Ui.Font(13.5f);
+            var bk = Ui.Brush(t.Text3);
+            var bv = Ui.Brush(t.Text);
             {
                 for (int i = 0; i < _rows.Count; i++)
                 {
                     int h = _heights[i];
                     if (y + h >= 0 && y <= Height)
                     {
-                        g.DrawString(_rows[i].Key, fk, bk, new RectangleF(_pad, y, _keyW - Ui.P(12), Ui.P(24)), sk);
-                        g.DrawString(_wrappedValues[i], fv, bv, new RectangleF(_pad + _keyW, y, Width - _keyW - _pad * 2 - (Overflow ? Ui.P(10) : 0), h), sv);
+                        g.DrawString(_rows[i].Key, fk, bk, new RectangleF(_pad, y, _keyW - Ui.P(12), Ui.P(24)), Sk);
+                        g.DrawString(_wrappedValues[i], fv, bv, new RectangleF(_pad + _keyW, y, Width - _keyW - _pad * 2 - (Overflow ? Ui.P(10) : 0), h), Sv);
                     }
                     y += h;
                 }

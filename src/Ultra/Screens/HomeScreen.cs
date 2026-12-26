@@ -143,19 +143,19 @@ namespace Ultra.Screens
                     float m = Ui.Pf(10);
                     using (var path = Ui.Round(new RectangleF(m, m, Width - 2 * m, Height - 2 * m), Ui.Pf(12))) g.DrawPath(pen, path);
                 }
-                using (var f = Ui.Font(13f, FontStyle.Bold))
-                    Ui.DrawText(g, "Отпустите, чтобы открыть", f, t.Accent, new RectangleF(cx, Ui.P(18), cw, Ui.P(24)), Ui.SfCenter);
+                var fDrop = Ui.Font(13f, FontStyle.Bold);
+                Ui.DrawText(g, "Отпустите, чтобы открыть", fDrop, t.Accent, new RectangleF(cx, Ui.P(18), cw, Ui.P(24)), Ui.SfCenter);
             }
 
             // Hint under buttons (or error)
-            using (var f = Ui.Font(12.5f))
-                Ui.DrawText(g, ReasonText, f, _main.LastError != null ? t.Error : t.Text3, new RectangleF(cx, _buttonsBottom, cw, Ui.P(22)), Ui.SfCenter);
+            var fHint = Ui.Font(12.5f);
+            Ui.DrawText(g, ReasonText, fHint, _main.LastError != null ? t.Error : t.Text3, new RectangleF(cx, _buttonsBottom, cw, Ui.P(22)), Ui.SfCenter);
 
             int y = RecentsTop;
             if (_recentCount > 0)
             {
-                using (var f = Ui.Font(12f, FontStyle.Bold))
-                    Ui.DrawText(g, "Недавнее", f, t.Text2, new RectangleF(cx, y, Ui.P(120), Ui.P(28)), Ui.SfLeft);
+                var fHead = Ui.Font(12f, FontStyle.Bold);
+                Ui.DrawText(g, "Недавнее", fHead, t.Text2, new RectangleF(cx, y, Ui.P(120), Ui.P(28)), Ui.SfLeft);
                 y += Ui.P(28);
 
                 int rx = cx, rw = cw;
@@ -169,9 +169,9 @@ namespace Ultra.Screens
                     if (hover) Ui.FillRound(g, t.SurfaceHi, row, Ui.Pf(8));
                     string glyph = it.IsOnline ? Ico.Link : (it.IsVideo ? Ico.Movie : Ico.MusicNote);
                     Ico.Draw(g, glyph, hover ? t.Accent : t.Text2, rx + Ui.P(12) + Ui.Pf(10), y + Ui.P(20), Ui.Pf(18));
-                    using (var ft = Ui.Font(13.5f))
+                    var ft = Ui.Font(13.5f);
                         Ui.DrawText(g, it.Title ?? it.Source, ft, t.Text, new RectangleF(rx + Ui.P(44), y + Ui.P(2), rw - Ui.P(130), Ui.P(20)), Ui.SfLeft);
-                    using (var fs = Ui.Font(11.5f))
+                    var fs = Ui.Font(11.5f);
                         Ui.DrawText(g, Fmt.Ago(it.Timestamp) + "  ·  " + (it.IsOnline ? HostOf(it.Source) : it.Source), fs, t.Text3, new RectangleF(rx + Ui.P(44), y + Ui.P(20), rw - Ui.P(80), Ui.P(16)), Ui.SfLeft);
                     y += Ui.P(40);
                 }
@@ -194,14 +194,37 @@ namespace Ultra.Screens
             return i >= 0 && i < _recentCount ? i : -1;
         }
 
+        private void SetRecentHover(int h)
+        {
+            if (h == _recentHover) return;
+            int old = _recentHover;
+            _recentHover = h;
+            for (int i = 0; i < MaxRecent; i++)
+            {
+                var rm = _recentRemove[i];
+                bool show = i < _recentCount && i == h;
+                if (rm.Visible != show) rm.Visible = show;
+            }
+            InvalidateRecentRow(old);
+            InvalidateRecentRow(h);
+        }
+
+        private void InvalidateRecentRow(int i)
+        {
+            if (i < 0 || i >= _recentCount) return;
+            int y = RecentsTop + Ui.P(28) + i * Ui.P(40);
+            Invalidate(new Rectangle(0, y - Ui.P(4), Width, Ui.P(48)));
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             int h = HitRecent(e.Location);
-            if (h != _recentHover) { _recentHover = h; UpdateLayout(); Invalidate(); }
-            Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+            if (h != _recentHover) SetRecentHover(h);
+            var cur = h >= 0 ? Cursors.Hand : Cursors.Default;
+            if (Cursor != cur) Cursor = cur;
             base.OnMouseMove(e);
         }
-        protected override void OnMouseLeave(EventArgs e) { if (_recentHover != -1) { _recentHover = -1; UpdateLayout(); Invalidate(); } base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e) { SetRecentHover(-1); base.OnMouseLeave(e); }
         protected override void OnMouseUp(MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Left)
@@ -242,7 +265,7 @@ namespace Ultra.Screens
             AccessibleName = null;
         }
 
-        public void SetText(string s) { Text = s; Invalidate(); }
+        public void SetText(string s) { if (Text == s) return; Text = s; Invalidate(); }
 
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
@@ -270,23 +293,19 @@ namespace Ultra.Screens
             if (!en) fg = t.Text3;
 
             float cx = Width / 2f, cy = Height / 2f;
-            using (var f = Ui.Font(TextSize, Primary ? FontStyle.Bold : FontStyle.Regular))
-            using (var b = new SolidBrush(fg))
+            var f = Ui.Font(TextSize, Primary ? FontStyle.Bold : FontStyle.Regular);
+            float tw = 0;
+            if (!string.IsNullOrEmpty(Text)) tw = g.MeasureString(Text, f, 1000, StringFormat.GenericTypographic).Width;
+            float gw = string.IsNullOrEmpty(Glyph) ? 0 : Ui.Pf(18);
+            float total = tw + (gw > 0 ? gw + (string.IsNullOrEmpty(Text) ? 0 : Ui.Pf(IconGap)) : 0);
+            float x = cx - total / 2f;
+            if (gw > 0)
             {
-                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-                float tw = 0;
-                if (!string.IsNullOrEmpty(Text)) tw = g.MeasureString(Text, f, 1000, StringFormat.GenericTypographic).Width;
-                float gw = string.IsNullOrEmpty(Glyph) ? 0 : Ui.Pf(18);
-                float total = tw + (gw > 0 ? gw + (string.IsNullOrEmpty(Text) ? 0 : Ui.Pf(IconGap)) : 0);
-                float x = cx - total / 2f;
-                if (gw > 0)
-                {
-                    Ico.Draw(g, Glyph, fg, x + gw / 2f, cy, Ui.Pf(18));
-                    x += gw + Ui.Pf(IconGap);
-                }
-                if (!string.IsNullOrEmpty(Text))
-                    g.DrawString(Text, f, b, new RectangleF(x, 0, Math.Max(10, Width - x), Height), new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+                Ico.Draw(g, Glyph, fg, x + gw / 2f, cy, Ui.Pf(18));
+                x += gw + Ui.Pf(IconGap);
             }
+            if (!string.IsNullOrEmpty(Text))
+                g.DrawString(Text, f, Ui.Brush(fg), new RectangleF(x, 0, Math.Max(10, Width - x), Height), Ui.SfLeft);
         }
     }
 
@@ -306,19 +325,16 @@ namespace Ultra.Screens
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
         protected override bool IsInputKey(Keys k) { if (k == Keys.Space || k == Keys.Enter) return true; return base.IsInputKey(k); }
         protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; } base.OnKeyDown(e); }
+        private static readonly StringFormat SfFar = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
-            using (var f = Ui.Font(12.5f))
-            {
-                var sf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-                using (var b = new SolidBrush(_hover ? t.Accent : t.Text2)) g.DrawString(Text, f, b, new RectangleF(0, 0, Width, Height), sf);
-                if (_hover || Focused)
-                {
-                    using (var b = new SolidBrush(Focused ? t.Accent : t.Text2)) g.FillRectangle(b, Width - Ui.Pf(48), Height - Ui.Pf(3), Ui.Pf(48), Ui.Pf(1));
-                }
-            }
+            var f = Ui.Font(12.5f);
+            g.DrawString(Text, f, Ui.Brush(_hover ? t.Accent : t.Text2), new RectangleF(0, 0, Width, Height), SfFar);
+            if (_hover || Focused)
+                g.FillRectangle(Ui.Brush(Focused ? t.Accent : t.Text2), Width - Ui.Pf(48), Height - Ui.Pf(3), Ui.Pf(48), Ui.Pf(1));
         }
     }
 }

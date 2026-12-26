@@ -109,14 +109,65 @@ namespace Ultra.UI
         public const string FontFamily = "Segoe UI";
         public static float Scale = 1f;
         public static event Action DpiChanged;
-        public static void SetDpi(float dpi) { if (Math.Abs(dpi - Scale) > 0.001f) { Scale = dpi; DpiChanged?.Invoke(); } }
+        public static void SetDpi(float dpi) { if (Math.Abs(dpi - Scale) > 0.001f) { Scale = dpi; ResetCaches(); DpiChanged?.Invoke(); } }
         public static int P(float dp) => (int)Math.Round(dp * Scale);
         public static float Pf(float dp) => dp * Scale;
         public static int TitleH => P(36);
         public static int Pad => P(20);
         public static int Gap => P(8);
 
-        public static Font Font(float px, FontStyle style = FontStyle.Regular) => new Font(FontFamily, px * Scale, style, GraphicsUnit.Pixel);
+        // Cached GDI+ resources. Never dispose fonts/brushes/pens obtained from these helpers:
+        // they are shared for the whole lifetime of the process (cleared only on DPI change).
+        private static readonly System.Collections.Generic.Dictionary<long, Font> FontCache = new System.Collections.Generic.Dictionary<long, Font>();
+        private static readonly System.Collections.Generic.Dictionary<int, SolidBrush> BrushCache = new System.Collections.Generic.Dictionary<int, SolidBrush>();
+        private static readonly System.Collections.Generic.Dictionary<long, Pen> PenCache = new System.Collections.Generic.Dictionary<long, Pen>();
+
+        public static void ResetCaches()
+        {
+            // Do not Dispose the old objects: controls may still reference them in their Font/BackColor
+            // properties. On a DPI change we only drop the cache so new lookups create scaled resources.
+            lock (FontCache) FontCache.Clear();
+            lock (BrushCache) BrushCache.Clear();
+            lock (PenCache) PenCache.Clear();
+            Ico.ResetCache();
+        }
+
+        /// <summary>Returns a cached font (px in DIPs). Do not dispose the returned object.</summary>
+        public static Font Font(float px, FontStyle style = FontStyle.Regular)
+        {
+            long key = ((long)Math.Round(px * 100f) << 8) | (uint)style;
+            lock (FontCache)
+            {
+                if (FontCache.TryGetValue(key, out var f)) return f;
+                f = new Font(FontFamily, px * Scale, style, GraphicsUnit.Pixel);
+                FontCache[key] = f;
+                return f;
+            }
+        }
+
+        public static SolidBrush Brush(Color c)
+        {
+            int key = c.ToArgb();
+            lock (BrushCache)
+            {
+                if (BrushCache.TryGetValue(key, out var b)) return b;
+                b = new SolidBrush(c);
+                BrushCache[key] = b;
+                return b;
+            }
+        }
+
+        public static Pen Pen(Color c, float width)
+        {
+            long key = ((long)c.ToArgb() << 32) | (uint)BitConverter.ToInt32(BitConverter.GetBytes(width), 0);
+            lock (PenCache)
+            {
+                if (PenCache.TryGetValue(key, out var p)) return p;
+                p = new Pen(c, width);
+                PenCache[key] = p;
+                return p;
+            }
+        }
         public static readonly StringFormat SfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
         public static readonly StringFormat SfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
         public static readonly StringFormat SfRight = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
@@ -141,13 +192,13 @@ namespace Ultra.UI
 
         public static void FillRound(Graphics g, Color c, RectangleF r, float rad)
         {
-            using (var b = new SolidBrush(c)) using (var p = Round(r, rad)) g.FillPath(b, p);
+            using (var p = Round(r, rad)) g.FillPath(Brush(c), p);
         }
 
         public static void StrokeRound(Graphics g, Color c, RectangleF r, float rad, float width = 1f)
         {
             r.Inflate(-width / 2, -width / 2);
-            using (var pen = new Pen(c, width)) using (var p = Round(r, rad)) g.DrawPath(pen, p);
+            using (var p = Round(r, rad)) g.DrawPath(Pen(c, width), p);
         }
 
         public static void HighQuality(Graphics g)
@@ -169,7 +220,7 @@ namespace Ultra.UI
         public static void DrawText(Graphics g, string text, Font f, Color c, RectangleF r, StringFormat sf)
         {
             if (string.IsNullOrEmpty(text)) return;
-            using (var b = new SolidBrush(c)) g.DrawString(text, f, b, r, sf);
+            g.DrawString(text, f, Brush(c), r, sf);
         }
 
         public static Color ContrastColor(Color c)
@@ -185,6 +236,10 @@ namespace Ultra.UI
         private static PrivateFontCollection _pfc;
         private static FontFamily _family;
         private static readonly object Sync = new object();
+        private static readonly System.Collections.Generic.Dictionary<long, Font> FontCache = new System.Collections.Generic.Dictionary<long, Font>();
+        private static readonly StringFormat SfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        private static readonly StringFormat SfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        private static readonly StringFormat SfRight = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
         // Glyph codepoints (Material Icons, verified against the official codepoints list)
         public const string Play = "\uE037", Pause = "\uE034", Stop = "\uE047", Next = "\uE044", Prev = "\uE045", Replay = "\uE042";
@@ -231,30 +286,34 @@ namespace Ultra.UI
             }
         }
 
+        public static void ResetCache()
+        {
+            lock (FontCache) FontCache.Clear();
+        }
+
+        /// <summary>Returns a cached glyph font. Do not dispose the returned object.</summary>
         public static Font Get(float sizePx, FontStyle style = FontStyle.Regular)
         {
-            Ensure();
-            return new Font(_family, sizePx * Ui.Scale, style, GraphicsUnit.Pixel);
+            long key = ((long)Math.Round(sizePx * 100f) << 8) | (uint)style;
+            lock (FontCache)
+            {
+                if (FontCache.TryGetValue(key, out var f)) return f;
+                Ensure();
+                f = new Font(_family, sizePx * Ui.Scale, style, GraphicsUnit.Pixel);
+                FontCache[key] = f;
+                return f;
+            }
         }
 
         public static void Draw(Graphics g, string glyph, Color color, float cx, float cy, float sizePx)
         {
-            using (var f = Get(sizePx))
-            using (var b = new SolidBrush(color))
-            {
-                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString(glyph, f, b, new PointF(cx + 0.5f, cy + 0.5f), sf);
-            }
+            g.DrawString(glyph, Get(sizePx), Ui.Brush(color), new PointF(cx + 0.5f, cy + 0.5f), SfCenter);
         }
 
         public static void Draw(Graphics g, string glyph, Color color, RectangleF box, float sizePx, StringAlignment align = StringAlignment.Center)
         {
-            using (var f = Get(sizePx))
-            using (var b = new SolidBrush(color))
-            {
-                var sf = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-                g.DrawString(glyph, f, b, box, sf);
-            }
+            var sf = align == StringAlignment.Near ? SfLeft : align == StringAlignment.Far ? SfRight : SfCenter;
+            g.DrawString(glyph, Get(sizePx), Ui.Brush(color), box, sf);
         }
     }
 }

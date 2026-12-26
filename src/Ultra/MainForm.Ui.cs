@@ -37,8 +37,10 @@ namespace Ultra.Controls
             bool want = force ?? !_settingsVisible;
             if (want == _settingsVisible) return;
             _settingsVisible = want;
-            if (want) { _playlistVisible = false; _settingsPanel.Rebuild(); }
+            if (want) _playlistVisible = false;
+            // Lay out first so the drawer has its final width when the content is built.
             LayoutChildren();
+            if (want) _settingsPanel.Rebuild();
             RefreshQueueUi();
         }
 

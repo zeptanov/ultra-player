@@ -233,14 +233,12 @@ namespace Ultra.Controls
                 var it = _items[i];
                 if (it.Separator)
                 {
-                    using (var pen = new Pen(t.Dark ? Color.FromArgb(0x33, 0x37, 0x40) : Color.FromArgb(0xE2, 0xE5, 0xE9), 1f))
-                        g.DrawLine(pen, Ui.Pf(12), y + _sepH / 2f, Width - Ui.Pf(12), y + _sepH / 2f);
+                    g.DrawLine(Ui.Pen(t.Dark ? Color.FromArgb(0x33, 0x37, 0x40) : Color.FromArgb(0xE2, 0xE5, 0xE9), 1f), Ui.Pf(12), y + _sepH / 2f, Width - Ui.Pf(12), y + _sepH / 2f);
                     y += _sepH; continue;
                 }
                 if (it.Header)
                 {
-                    using (var b = new SolidBrush(t.Text3))
-                        g.DrawString(it.Text, _fontSmall, b, new RectangleF(Ui.Pf(12), y, Width - Ui.Pf(24), _headH), Ui.SfLeftTop);
+                    g.DrawString(it.Text, _fontSmall, Ui.Brush(t.Text3), new RectangleF(Ui.Pf(12), y, Width - Ui.Pf(24), _headH), Ui.SfLeftTop);
                     y += _headH; continue;
                 }
                 var row = new RectangleF(_padX, y + Ui.Pf(1), Width - 2 * _padX, _itemH - Ui.Pf(2));
@@ -262,13 +260,10 @@ namespace Ultra.Controls
                 float right = Width - Ui.Pf(12);
                 if (!string.IsNullOrEmpty(it.Shortcut))
                 {
-                    using (var b = new SolidBrush(t.Text3))
-                        g.DrawString(it.Shortcut, _fontSmall, b, new RectangleF(Width - Ui.Pf(140), y, Ui.Pf(128), _itemH), Ui.SfRight);
+                    g.DrawString(it.Shortcut, _fontSmall, Ui.Brush(t.Text3), new RectangleF(Width - Ui.Pf(140), y, Ui.Pf(128), _itemH), Ui.SfRight);
                     right -= Ui.Pf(64);
                 }
-                using (var b = new SolidBrush(fg))
-                using (var sf = new StringFormat(Ui.SfLeft) { FormatFlags = StringFormatFlags.NoWrap })
-                    g.DrawString(it.Text, (it.Checked || (hl && it.Enabled)) ? _font : _font, b, new RectangleF(x, y, Math.Max(10, right - x), _itemH), sf);
+                g.DrawString(it.Text, (it.Checked || (hl && it.Enabled)) ? _font : _font, Ui.Brush(fg), new RectangleF(x, y, Math.Max(10, right - x), _itemH), Ui.SfLeft);
                 y += _itemH;
             }
         }
@@ -300,18 +295,20 @@ namespace Ultra.Controls
             if (_inst == null || _inst.IsDisposed) _inst = new Toast();
             var toast = _inst;
             toast._text = text;
+            var f = Ui.Font(13f);
+            int w, h;
             using (var g = Graphics.FromHwnd(IntPtr.Zero))
-            using (var f = Ui.Font(13f))
             {
                 var sz = g.MeasureString(text, f, Ui.P(520), Ui.SfLeft);
-                int w = (int)Math.Ceiling(sz.Width) + Ui.P(36), h = Ui.P(38);
-                if (w > Ui.P(560)) w = Ui.P(560);
-                var area = owner.RectangleToScreen(owner.ClientRectangle);
-                int x = area.Left + (area.Width - w) / 2;
-                int y = area.Bottom - Ui.P(126) - h;
-                if (y < area.Top + Ui.P(50)) y = area.Top + Ui.P(50);
-                toast.Bounds = new Rectangle(x, y, w, h);
+                w = (int)Math.Ceiling(sz.Width) + Ui.P(36); h = Ui.P(38);
             }
+            if (w > Ui.P(560)) w = Ui.P(560);
+            var area = owner.RectangleToScreen(owner.ClientRectangle);
+            int x2 = area.Left + (area.Width - w) / 2;
+            int y2 = area.Bottom - Ui.P(126) - h;
+            if (y2 < area.Top + Ui.P(50)) y2 = area.Top + Ui.P(50);
+            var nb = new Rectangle(x2, y2, w, h);
+            if (toast.Bounds != nb) toast.Bounds = nb;
             using (var p = Ui.Round(new RectangleF(0, 0, toast.Width, toast.Height), Ui.Pf(19))) toast.Region = new Region(p);
             toast.Invalidate();
             if (!toast.Visible) toast.Show(owner);
@@ -325,9 +322,7 @@ namespace Ultra.Controls
             var full = new RectangleF(0, 0, Width, Height);
             Ui.FillRound(g, t.Dark ? Color.FromArgb(0xF2, 0x24, 0x27, 0x2F) : Color.FromArgb(0xF2, 0x1F, 0x22, 0x28), full, Height / 2f);
             Ui.StrokeRound(g, t.Dark ? Color.FromArgb(0x44, 0x49, 0x54) : Color.FromArgb(0x30, 0x33, 0x3A), new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Height / 2f, 1f);
-            using (var f = Ui.Font(13f))
-            using (var b = new SolidBrush(Color.FromArgb(0xF2, 0xF3, 0xF5)))
-                g.DrawString(_text, f, b, ClientRectangle, Ui.SfCenter);
+            g.DrawString(_text, Ui.Font(13f), Ui.Brush(Color.FromArgb(0xF2, 0xF3, 0xF5)), ClientRectangle, Ui.SfCenter);
         }
     }
 }

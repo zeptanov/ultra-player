@@ -1,7 +1,7 @@
 ; Ultra installer (Inno Setup 5, ANSI/CP1251)
 
 #define MyAppName "Ultra"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Ultra"
 #define MyAppExeName "Ultra.exe"
 

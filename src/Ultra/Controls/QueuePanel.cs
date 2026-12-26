@@ -26,6 +26,7 @@ namespace Ultra.Controls
         private Point _dragStart;
         private bool _dragging;
         private int _clearArmedTick;
+        private double _wheelAcc;
 
         public QueuePanel(MainForm main)
         {
@@ -34,15 +35,20 @@ namespace Ultra.Controls
             BackColor = Theme.Current.Surface;
             TabStop = false;
             AllowDrop = true;
-            MouseWheel += (s, e) => { ScrollBy(-Math.Sign(e.Delta) * Ui.P(74)); };
+            MouseWheel += (s, e) =>
+            {
+                HandleWheelDelta(e.Delta);
+                var h = e as HandledMouseEventArgs;
+                if (h != null) h.Handled = true;
+            };
             DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) { e.Effect = DragDropEffects.Copy; _dragOverFiles = true; _dropIndex = _main.Queue.Count; Invalidate(); } };
             DragOver += (s, e) =>
             {
                 if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
                 e.Effect = DragDropEffects.Copy;
                 var p = PointToClient(new Point(e.X, e.Y));
-                _dropIndex = Math.Max(0, Math.Min(_main.Queue.Count, (p.Y - HeaderH - Ui.P(8) + _scroll + RowH / 2) / RowH));
-                Invalidate();
+                int ni = Math.Max(0, Math.Min(_main.Queue.Count, (p.Y - HeaderH - Ui.P(8) + _scroll + RowH / 2) / RowH));
+                if (ni != _dropIndex) { _dropIndex = ni; Invalidate(); }
             };
             DragLeave += (s, e) => { _dragOverFiles = false; _dropIndex = -1; Invalidate(); };
             DragDrop += (s, e) =>
@@ -66,13 +72,22 @@ namespace Ultra.Controls
         private int RowH => Ui.P(58);
         private int _listY => HeaderH + Ui.P(50);
 
+        /// <summary>Applies a raw WM_MOUSEWHEEL delta (120 units = one notch).</summary>
+        public void HandleWheelDelta(int delta)
+        {
+            if (delta == 0) return;
+            _wheelAcc += delta / 120.0 * RowH;
+            int d = (int)Math.Truncate(_wheelAcc);
+            if (d != 0) { _wheelAcc -= d; ScrollBy(-d); }
+        }
+
         private void ScrollBy(int dy)
         {
             int total = (_main.Queue.Count) * RowH + Ui.P(12);
             int visible = Math.Max(1, Height - _listY);
             int max = Math.Max(0, total - visible);
             int ns = Math.Max(0, Math.Min(max, _scroll + dy));
-            if (ns != _scroll) { _scroll = ns; Invalidate(); }
+            if (ns != _scroll) { _scroll = ns; Invalidate(); Update(); }
         }
 
         private int HitRow(Point p)
@@ -86,36 +101,53 @@ namespace Ultra.Controls
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            var t = Theme.Current;
             int row = HitRow(e.Location);
             int rem = -1;
             if (row >= 0)
             {
                 var rr = RowRect(row, 0, Width);
-                if (RR(row, e.Location)) rem = row;
+                var xr = new RectangleF(rr.Right - Ui.P(36), rr.Y + rr.Height / 2f - Ui.P(14), Ui.P(28), Ui.P(28));
+                if (xr.Contains(e.Location)) rem = row;
             }
             bool hotClose = _closeRect.Contains(e.Location);
             bool hotClear = _clearRect.Contains(e.Location);
-            if (_dragging && _dragStart != Point.Empty)
+            if (_dragFrom >= 0 && Math.Abs(e.Y - _dragStart.Y) > Ui.P(6))
             {
                 // internal reorder
-                if (Math.Abs(e.Y - _dragStart.Y) > Ui.P(6)) { _dragging = true; _dropIndex = Math.Max(0, Math.Min(_main.Queue.Count, (e.Y - _listY + _scroll + RowH / 2) / RowH)); }
-                Invalidate();
+                _dragging = true;
+                int di = Math.Max(0, Math.Min(_main.Queue.Count, (e.Y - _listY + _scroll + RowH / 2) / RowH));
+                if (di != _dropIndex) { _dropIndex = di; Invalidate(); }
             }
             if (row != _hover || rem != _hoverRemove || hotClose != _hotClose || hotClear != _hotClear)
             {
+                int oldHover = _hover, oldRem = _hoverRemove;
+                bool oldHotClose = _hotClose, oldHotClear = _hotClear;
                 _hover = row; _hoverRemove = rem; _hotClose = hotClose; _hotClear = hotClear;
-                Cursor = (hotClose || hotClear || rem >= 0) ? Cursors.Hand : Cursors.Default;
-                Invalidate();
+                var cur = (hotClose || hotClear || rem >= 0) ? Cursors.Hand : Cursors.Default;
+                if (Cursor != cur) Cursor = cur;
+                // Repaint only the affected bands (old + new hovered row, or the header on button hover).
+                if (oldHover != row) InvalidateRow(oldHover);
+                if (oldHover != row || oldRem != rem) InvalidateRow(row);
+                if (hotClose != oldHotClose || hotClear != oldHotClear) Invalidate(new Rectangle(0, 0, Width, _listY));
             }
             base.OnMouseMove(e);
         }
-        private static bool RR(int row, Point p) => false;
+        private void InvalidateRow(int row)
+        {
+            if (row < 0) return;
+            int top = _listY + row * RowH - _scroll;
+            Invalidate(new Rectangle(0, Math.Max(0, top - 4), Width, RowH + 8));
+        }
 
         protected override void OnMouseLeave(EventArgs e)
         {
-            _hover = -1; _hoverRemove = -1; _hotClose = false; _hotClear = false;
-            Invalidate();
+            if (_hover != -1 || _hoverRemove != -1 || _hotClose || _hotClear)
+            {
+                int oldHover = _hover;
+                _hover = -1; _hoverRemove = -1; _hotClose = false; _hotClear = false;
+                InvalidateRow(oldHover);
+                Invalidate(new Rectangle(0, 0, Width, _listY));
+            }
             base.OnMouseLeave(e);
         }
 
@@ -182,14 +214,13 @@ namespace Ultra.Controls
             using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0.5f, 0, 0.5f, Height);
 
             // Header
-            using (var f = Ui.Font(15f, FontStyle.Bold))
-                Ui.DrawText(g, "Очередь", f, t.Text, new RectangleF(Ui.P(18), 0, Width - Ui.P(70), HeaderH), Ui.SfLeft);
+            var fHead = Ui.Font(15f, FontStyle.Bold);
+            Ui.DrawText(g, "Очередь", fHead, t.Text, new RectangleF(Ui.P(18), 0, Width - Ui.P(70), HeaderH), Ui.SfLeft);
             int count = _main.Queue.Count;
             string countText = count.ToString();
-            using (var fb = Ui.Font(15f, FontStyle.Bold)) using (var f = Ui.Font(12.5f))
             {
-                var sz = g.MeasureString("Очередь", fb);
-                Ui.DrawText(g, countText, f, t.Text3, new RectangleF(Ui.P(18) + sz.Width + Ui.P(8), Ui.P(2), Ui.P(60), HeaderH), Ui.SfLeft);
+                var sz = g.MeasureString("Очередь", fHead);
+                Ui.DrawText(g, countText, Ui.Font(12.5f), t.Text3, new RectangleF(Ui.P(18) + sz.Width + Ui.P(8), Ui.P(2), Ui.P(60), HeaderH), Ui.SfLeft);
             }
             _closeRect = new RectangleF(Width - Ui.P(44), (HeaderH - Ui.P(32)) / 2f, Ui.P(32), Ui.P(32));
             if (_hotClose) Ui.FillRound(g, Ui.WithAlpha(t.Text, t.Dark ? 24 : 18), _closeRect, Ui.Pf(8));
@@ -204,27 +235,22 @@ namespace Ultra.Controls
             {
                 bool armed = Environment.TickCount - _clearArmedTick < 2500 && _clearArmedTick != 0;
                 string label = armed ? "Нажмите ещё раз" : "Очистить";
-                using (var f = Ui.Font(12.5f))
-                {
-                    var sz = g.MeasureString(label, f);
-                    _clearRect = new RectangleF(Width - Ui.P(18) - sz.Width - Ui.P(12), subY, sz.Width + Ui.P(12), subH);
-                    if (_hotClear) Ui.FillRound(g, Ui.WithAlpha(t.Text, t.Dark ? 22 : 16), _clearRect, Ui.Pf(6));
-                    Ui.DrawText(g, label, f, armed ? t.Error : (_hotClear ? t.Text : t.Text2), _clearRect, Ui.SfCenter);
-                }
+                var fClear = Ui.Font(12.5f);
+                var sz = g.MeasureString(label, fClear);
+                _clearRect = new RectangleF(Width - Ui.P(18) - sz.Width - Ui.P(12), subY, sz.Width + Ui.P(12), subH);
+                if (_hotClear) Ui.FillRound(g, Ui.WithAlpha(t.Text, t.Dark ? 22 : 16), _clearRect, Ui.Pf(6));
+                Ui.DrawText(g, label, fClear, armed ? t.Error : (_hotClear ? t.Text : t.Text2), _clearRect, Ui.SfCenter);
             }
-            using (var f = Ui.Font(12f))
             {
                 string sub = count == 1 ? "1 файл" : count >= 2 && count <= 4 ? count + " файла" : count + " файлов";
-                if (count > 0) Ui.DrawText(g, sub, f, t.Text3, new RectangleF(Ui.P(18), subY, Width - Ui.P(140), subH), Ui.SfLeft);
+                if (count > 0) Ui.DrawText(g, sub, Ui.Font(12f), t.Text3, new RectangleF(Ui.P(18), subY, Width - Ui.P(140), subH), Ui.SfLeft);
             }
 
             _listRect = new RectangleF(0, _listY, Width, Height - _listY);
             if (count == 0)
             {
-                using (var f = Ui.Font(13f))
-                using (var b = new SolidBrush(t.Text3))
                 using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord })
-                    g.DrawString("Здесь появятся открытые файлы и ссылки. Перетащите файлы в окно, чтобы добавить их в очередь.", f, b, new RectangleF(Ui.P(24), _listY + Ui.P(24), Width - Ui.P(48), Ui.P(120)), sf);
+                    g.DrawString("Здесь появятся открытые файлы и ссылки. Перетащите файлы в окно, чтобы добавить их в очередь.", Ui.Font(13f), Ui.Brush(t.Text3), new RectangleF(Ui.P(24), _listY + Ui.P(24), Width - Ui.P(48), Ui.P(120)), sf);
                 return;
             }
 
@@ -251,22 +277,20 @@ namespace Ultra.Controls
                 }
                 else
                 {
-                    using (var f = Ui.Font(11.5f))
-                        Ui.DrawText(g, (i + 1).ToString(), f, t.Text3, new RectangleF(rr.X + Ui.P(10), rr.Y, Ui.P(26), rr.Height), Ui.SfCenter);
+                    Ui.DrawText(g, (i + 1).ToString(), Ui.Font(11.5f), t.Text3, new RectangleF(rr.X + Ui.P(10), rr.Y, Ui.P(26), rr.Height), Ui.SfCenter);
                 }
 
                 float tx = rr.X + Ui.P(46);
                 float right = rr.Right - Ui.P(10) - (hover ? Ui.P(34) : 0);
                 string title = item.Title ?? PathExt.GetFileNameSafe(item.Source);
-                using (var f = active ? Ui.Font(13.5f, FontStyle.Bold) : Ui.Font(13.5f))
-                    Ui.DrawText(g, title, f, t.Text, new RectangleF(tx, rr.Y + Ui.P(7), Math.Max(20, right - tx), Ui.P(22)), Ui.SfLeft);
+                using (var fRowTitle = active ? Ui.Font(13.5f, FontStyle.Bold) : Ui.Font(13.5f))
+                    Ui.DrawText(g, title, fRowTitle, t.Text, new RectangleF(tx, rr.Y + Ui.P(7), Math.Max(20, right - tx), Ui.P(22)), Ui.SfLeft);
 
                 string sub;
                 if (item.IsOnline) sub = string.IsNullOrEmpty(item.Uploader) ? "Онлайн · " + item.SourceLabel : item.Uploader + " · Онлайн";
                 else sub = FormatKind(item) + " · " + item.SourceLabel;
                 if (item.DurationHint > 0) sub += " · " + Fmt.Time(item.DurationHint);
-                using (var f = Ui.Font(11.5f))
-                    Ui.DrawText(g, sub, f, t.Text3, new RectangleF(tx, rr.Y + Ui.P(28), Math.Max(20, right - tx), Ui.P(18)), Ui.SfLeft);
+                Ui.DrawText(g, sub, Ui.Font(11.5f), t.Text3, new RectangleF(tx, rr.Y + Ui.P(28), Math.Max(20, right - tx), Ui.P(18)), Ui.SfLeft);
 
                 if (hover)
                 {

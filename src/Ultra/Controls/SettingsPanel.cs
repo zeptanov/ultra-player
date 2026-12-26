@@ -46,14 +46,25 @@ namespace Ultra.Controls
             Controls.Add(_close);
             _armTimer = new Timer { Interval = 500 };
             _armTimer.Tick += (s, e) => { UpdateArmedButtons(); };
-            _armTimer.Start();
+            _resizeTimer = new Timer { Interval = 80 };
+            _resizeTimer.Tick += (s, e) => { _resizeTimer.Stop(); if (Visible && Width > 0 && Width != _builtWidth) Rebuild(); };
         }
+
+        private readonly Timer _resizeTimer;
+        private int _builtWidth = -1;
+
+        public void HandleWheelDelta(int delta) { if (Visible) _scroll.HandleWheelDelta(delta); }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
             _scroll.Bounds = new Rectangle(0, Ui.P(52), Width, Math.Max(0, Height - Ui.P(52)));
             _close.Bounds = new Rectangle(Width - Ui.P(46), Ui.P(10), Ui.P(32), Ui.P(32));
+            // Content is built for a concrete width: re-flow it when the drawer changes width.
+            if (Visible && Width > 0 && _builtWidth > 0 && Width != _builtWidth)
+            {
+                _resizeTimer.Stop(); _resizeTimer.Start();
+            }
         }
 
         protected override void WndProc(ref Message m)
@@ -88,8 +99,13 @@ namespace Ultra.Controls
             bool rs = _armResetUntil != 0 && unchecked(now - _armResetUntil) < 0;
             if (_armHistoryUntil != 0 && !ch) _armHistoryUntil = 0;
             if (_armResetUntil != 0 && !rs) _armResetUntil = 0;
-            if (_btnClearHistory != null) _btnClearHistory.SetText(ch ? "Нажмите ещё раз, чтобы очистить" : "Очистить историю");
-            if (_btnReset != null) _btnReset.SetText(rs ? "Нажмите ещё раз, чтобы сбросить" : "Сбросить настройки");
+            if (_btnClearHistory != null && !_btnClearHistory.IsDisposed) _btnClearHistory.SetText(ch ? "Нажмите ещё раз, чтобы очистить" : "Очистить историю");
+            if (_btnReset != null && !_btnReset.IsDisposed) _btnReset.SetText(rs ? "Нажмите ещё раз, чтобы сбросить" : "Сбросить настройки");
+            // Only tick while an armed confirmation is pending — no idle 2 Hz timer.
+            if (!ch && !rs)
+            {
+                if (_armTimer.Enabled) _armTimer.Stop();
+            }
         }
 
         public void Rebuild()
@@ -98,10 +114,19 @@ namespace Ultra.Controls
             var t = Theme.Current;
             BackColor = t.Surface;
             _close.ForeColorOverride = t.Text; _close.ShowThemeAccent = true;
-            _scroll.Controls.Clear();
+            int keepScroll = Math.Max(0, -_scroll.AutoScrollPosition.Y);
+            _scroll.SuspendLayout();
             _scroll.AutoScrollPosition = new Point(0, 0);
+            // Old controls must be disposed: Controls.Clear() alone leaves their native windows
+            // alive and visible, which made old rows ghost over the freshly built settings list.
+            var old = new Control[_scroll.Controls.Count];
+            _scroll.Controls.CopyTo(old, 0);
+            _scroll.Controls.Clear();
+            foreach (var c in old) { try { c.Dispose(); } catch { } }
             _scroll.BackColor = t.Surface;
+            _scroll.AutoScrollMinSize = Size.Empty;
             int W = Math.Max(300, Width);
+            _builtWidth = Width;
             int pad = Ui.P(20);
             int cw = W - 2 * pad;
             int y = Ui.P(10);
@@ -140,16 +165,16 @@ namespace Ultra.Controls
                 y += Ui.P(22);
                 if (!string.IsNullOrEmpty(sub))
                 {
-                    Lbl(sub, 11.5f, false, t.Text3, pad, y, cw, Ui.P(30));
-                    y += Ui.P(32);
+                    Lbl(sub, 11.5f, false, t.Text3, pad, y, cw, Ui.P(32));
+                    y += Ui.P(34);
                 }
                 Seg(items, selected, onChange, y, pad, cw);
-                y += Ui.P(42);
+                y += Ui.P(44);
             }
 
             CheckBoxEx Toggle(string title, string sub, bool value, Action<bool> onChange)
             {
-                var cb = new CheckBoxEx { Location = new Point(pad, y + (string.IsNullOrEmpty(sub) ? Ui.P(5) : Ui.P(9))), Size = new Size(Ui.P(24), Ui.P(24)), TabStop = true };
+                var cb = new CheckBoxEx { Location = new Point(pad, y + (string.IsNullOrEmpty(sub) ? Ui.P(5) : Ui.P(8))), Size = new Size(Ui.P(24), Ui.P(24)), TabStop = true };
                 cb.SetChecked(value);
                 cb.CheckedChanged += v => onChange(v);
                 _scroll.Controls.Add(cb);
@@ -157,10 +182,10 @@ namespace Ultra.Controls
                 Lbl(title, 13.5f, false, t.Text, tx, y, cw - Ui.P(34), string.IsNullOrEmpty(sub) ? Ui.P(34) : Ui.P(24));
                 if (!string.IsNullOrEmpty(sub))
                 {
-                    Lbl(sub, 11.5f, false, t.Text3, tx, y + Ui.P(22), cw - Ui.P(34), Ui.P(26));
-                    y += Ui.P(54);
+                    Lbl(sub, 11.5f, false, t.Text3, tx, y + Ui.P(22), cw - Ui.P(34), Ui.P(34));
+                    y += Ui.P(62);
                 }
-                else y += Ui.P(38);
+                else y += Ui.P(40);
                 return cb;
             }
 
@@ -222,21 +247,22 @@ namespace Ultra.Controls
                 Lbl("Компонент yt-dlp", 13.5f, false, t.Text, pad, y, cw, Ui.P(22));
                 _lblYtVer = Lbl(YtVersionText(), 11.5f, false, t.Text3, pad, y + Ui.P(21), cw, Ui.P(20));
                 y += Ui.P(46);
-                int bw = Ui.P(118), bh = Ui.P(34), gap = Ui.P(8);
+                int bh = Ui.P(34), gap = Ui.P(8);
+                int bw = Math.Max(Ui.P(64), (cw - 2 * gap) / 3);
                 _btnYtCheck = new ButtonEx { Text = "Проверить", TextSize = 12.5f };
                 _btnYtUpdate = new ButtonEx { Text = "Обновить", TextSize = 12.5f };
                 _btnYtRollback = new ButtonEx { Text = "Откатить", TextSize = 12.5f };
                 _btnYtCheck.SetBounds(pad, y, bw, bh);
                 _btnYtUpdate.SetBounds(pad + bw + gap, y, bw, bh);
-                _btnYtRollback.SetBounds(pad + 2 * (bw + gap), y, bw + Ui.P(6), bh);
+                _btnYtRollback.SetBounds(pad + 2 * (bw + gap), y, bw, bh);
                 _btnYtCheck.Click += (s2, e2) => StartYtCheck();
                 _btnYtUpdate.Click += (s2, e2) => StartYtUpdate();
                 _btnYtRollback.Click += (s2, e2) => StartYtRollback();
                 _scroll.Controls.Add(_btnYtCheck); _scroll.Controls.Add(_btnYtUpdate); _scroll.Controls.Add(_btnYtRollback);
                 y += bh + Ui.P(8);
-                _lblYtStatus = Lbl(_ytStatus, 11.5f, false, _ytError.Length > 0 ? t.Error : t.Text2, pad, y, cw, Ui.P(34));
+                _lblYtStatus = Lbl(_ytStatus, 11.5f, false, _ytError.Length > 0 ? t.Error : t.Text2, pad, y, cw, Ui.P(40));
                 _lblYtStatus.AutoEllipsis = true;
-                y += Ui.P(36);
+                y += Ui.P(42);
                 _lnkYtDetails = new LinkEx { Text = "Подробности" };
                 _lnkYtDetails.SetBounds(pad, y, Ui.P(90), Ui.P(22));
                 _lnkYtDetails.Visible = _ytLog.Length > 0;
@@ -260,19 +286,20 @@ namespace Ultra.Controls
 
             // FFmpeg block
             {
-                _lblFfStatus = Lbl(FfmpegText(), 11.5f, false, t.Text3, pad, y, cw - Ui.P(120), Ui.P(34));
+                int fw = Math.Min(Ui.P(104), Math.Max(Ui.P(72), cw / 3));
+                _lblFfStatus = Lbl(FfmpegText(), 11.5f, false, t.Text3, pad, y, Math.Max(Ui.P(80), cw - fw - Ui.P(12)), Ui.P(42));
                 _btnFfInstall = new ButtonEx { Text = "Установить", TextSize = 12.5f };
-                _btnFfInstall.SetBounds(W - pad - Ui.P(104), y, Ui.P(104), Ui.P(32));
+                _btnFfInstall.SetBounds(W - pad - fw, y, fw, Ui.P(32));
                 _btnFfInstall.Visible = string.IsNullOrEmpty(_main.Yt.FfmpegPath) && !_ffBusy;
                 _btnFfInstall.Click += (s2, e2) => StartFfmpegInstall();
                 _scroll.Controls.Add(_btnFfInstall);
-                y += Ui.P(40);
+                y += Ui.P(46);
             }
 
             // ---------------- Приложение по умолчанию ----------------
             Section("Приложение по умолчанию");
-            Lbl("Ultra может открывать видео и аудио прямо из Проводника. Windows разрешает смену приложения по умолчанию только с вашего подтверждения.", 11.5f, false, t.Text3, pad, y, cw, Ui.P(34));
-            y += Ui.P(36);
+            Lbl("Ultra может открывать видео и аудио прямо из Проводника. Windows разрешает смену приложения по умолчанию только с вашего подтверждения.", 11.5f, false, t.Text3, pad, y, cw, Ui.P(48));
+            y += Ui.P(50);
             Toggle("Добавить Ultra в список приложений для медиафайлов", "Видео и аудио: MP4, MKV, MP3, FLAC и ещё 28 форматов", s.RegisterFiles, v =>
             {
                 s.RegisterFiles = v;
@@ -281,25 +308,25 @@ namespace Ultra.Controls
                 UpdateAssocUi();
             });
             _btnAssoc = new ButtonEx { Text = "Приложения по умолчанию Windows", TextSize = 12.5f };
-            _btnAssoc.SetBounds(pad, y, Ui.P(290), Ui.P(34));
+            _btnAssoc.SetBounds(pad, y, Math.Min(Ui.P(290), cw), Ui.P(34));
             _btnAssoc.Click += (s2, e2) =>
             {
                 try { if (s.RegisterFiles && !Assoc.IsInstalled()) Assoc.RegisterAll(); } catch { }
                 Assoc.OpenDefaultAppsSettings();
             };
             _scroll.Controls.Add(_btnAssoc);
-            y += Ui.P(40);
-            _lblAssocStatus = Lbl(AssocStatusText(), 11.5f, false, t.Text3, pad, y, cw, Ui.P(22));
-            y += Ui.P(30);
+            y += Ui.P(42);
+            _lblAssocStatus = Lbl(AssocStatusText(), 11.5f, false, t.Text3, pad, y, cw, Ui.P(56));
+            y += Ui.P(62);
 
             // ---------------- Данные ----------------
             Section("Данные");
-            Lbl("Настройки, история и позиции хранятся только на этом компьютере:", 11.5f, false, t.Text3, pad, y, cw, Ui.P(30));
-            y += Ui.P(28);
-            Lbl(s.DataDir, 11.5f, false, t.Text2, pad, y, cw, Ui.P(34));
-            y += Ui.P(38);
+            Lbl("Настройки, история и позиции хранятся только на этом компьютере:", 11.5f, false, t.Text3, pad, y, cw, Ui.P(38));
+            y += Ui.P(40);
+            Lbl(s.DataDir, 11.5f, false, t.Text2, pad, y, cw, Ui.P(44));
+            y += Ui.P(48);
             _btnClearHistory = new ButtonEx { Text = "Очистить историю", TextSize = 12.5f };
-            _btnClearHistory.SetBounds(pad, y, Ui.P(180), Ui.P(34));
+            _btnClearHistory.SetBounds(pad, y, Math.Min(Ui.P(180), cw), Ui.P(34));
             _btnClearHistory.Click += (s2, e2) =>
             {
                 int now = Environment.TickCount;
@@ -312,11 +339,11 @@ namespace Ultra.Controls
                     _main.OnHistoryCleared();
                     _main.Toast("История очищена");
                 }
-                else { _armHistoryUntil = now + 3000; UpdateArmedButtons(); }
+                else { _armHistoryUntil = now + 3000; UpdateArmedButtons(); _armTimer.Start(); }
             };
             _scroll.Controls.Add(_btnClearHistory);
             _btnReset = new ButtonEx { Text = "Сбросить настройки", TextSize = 12.5f };
-            _btnReset.SetBounds(pad, y + Ui.P(42), Ui.P(180), Ui.P(34));
+            _btnReset.SetBounds(pad, y + Ui.P(42), Math.Min(Ui.P(180), cw), Ui.P(34));
             _btnReset.Click += (s2, e2) =>
             {
                 int now = Environment.TickCount;
@@ -328,7 +355,7 @@ namespace Ultra.Controls
                     Rebuild();
                     _main.Toast("Настройки сброшены");
                 }
-                else { _armResetUntil = now + 3000; UpdateArmedButtons(); }
+                else { _armResetUntil = now + 3000; UpdateArmedButtons(); _armTimer.Start(); }
             };
             _scroll.Controls.Add(_btnReset);
             y += Ui.P(86);
@@ -337,6 +364,13 @@ namespace Ultra.Controls
             y += Ui.P(30);
 
             _scroll.AutoScrollMinSize = new Size(0, y + Ui.P(8));
+            _scroll.ResumeLayout(true);
+            if (keepScroll > 0)
+            {
+                int maxScroll = Math.Max(0, _scroll.AutoScrollMinSize.Height - _scroll.ClientSize.Height);
+                _scroll.AutoScrollPosition = new Point(0, Math.Min(keepScroll, maxScroll));
+                _scroll.Invalidate(true);
+            }
             UpdateArmedButtons();
             Invalidate();
             ProbeVersionAsync();
@@ -504,7 +538,7 @@ namespace Ultra.Controls
             var t = Theme.Current;
             using (var b = new SolidBrush(t.Surface)) g.FillRectangle(b, ClientRectangle);
             using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0.5f, 0, 0.5f, Height);
-            using (var f = Ui.Font(15f, FontStyle.Bold))
+            var f = Ui.Font(15f, FontStyle.Bold);
                 Ui.DrawText(g, "Настройки", f, t.Text, new RectangleF(Ui.P(20), 0, Width - Ui.P(70), Ui.P(52)), Ui.SfLeft);
             using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0, Ui.P(52) - 0.5f, Width, Ui.P(52) - 0.5f);
         }

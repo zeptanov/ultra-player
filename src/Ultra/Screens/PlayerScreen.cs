@@ -81,11 +81,11 @@ namespace Ultra.Screens
                 float totalH = Ui.P(30) + Ui.P(40) + Ui.P(30) + Ui.P(26) + Ui.P(24);
                 float y = H / 2f - totalH / 2f;
 
-                using (var fLabel = Ui.Font(11.5f, FontStyle.Bold))
+                var fLabel = Ui.Font(11.5f, FontStyle.Bold);
                     Ui.DrawText(g, "СЕЙЧАС ИГРАЕТ".Replace("СЕЙЧАС ИГРАЕТ", "Сейчас играет"), fLabel, t.Accent, new RectangleF(tx, y, tw, Ui.P(22)), Ui.SfLeft);
                 y += Ui.P(28);
 
-                using (var fTitle = Ui.Font(26f, FontStyle.Bold))
+                var fTitle = Ui.Font(26f, FontStyle.Bold);
                 using (var b = new SolidBrush(t.Text))
                 using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
                 {
@@ -95,7 +95,7 @@ namespace Ultra.Screens
 
                 if (!string.IsNullOrEmpty(_artist))
                 {
-                    using (var fArtist = Ui.Font(15.5f))
+                    var fArtist = Ui.Font(15.5f);
                     using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
                         Ui.DrawText(g, _artist, fArtist, t.Text2, new RectangleF(tx, y, tw, Ui.P(28)), Ui.SfLeft);
                 }
@@ -103,14 +103,14 @@ namespace Ultra.Screens
 
                 if (!string.IsNullOrEmpty(_albumLine))
                 {
-                    using (var fAlbum = Ui.Font(13.5f))
+                    var fAlbum = Ui.Font(13.5f);
                         Ui.DrawText(g, _albumLine, fAlbum, t.Text3, new RectangleF(tx, y, tw, Ui.P(22)), Ui.SfLeft);
                     y += Ui.P(28);
                 }
 
                 // Thin accent rule then meta
                 using (var pen = new Pen(Ui.WithAlpha(t.Text3, 90), 1f)) g.DrawLine(pen, tx, y + Ui.P(8), tx + Ui.P(48), y + Ui.P(8));
-                using (var fMeta = Ui.Font(12f))
+                var fMeta = Ui.Font(12f);
                     Ui.DrawText(g, _formatLine, fMeta, t.Text3, new RectangleF(tx, y + Ui.P(16), tw, Ui.P(20)), Ui.SfLeft);
             }
             else
@@ -122,18 +122,18 @@ namespace Ultra.Screens
                 var coverRect = new RectangleF((W - coverSize) / 2f, pad, coverSize, coverSize);
                 DrawCover(g, t, coverRect, Ui.Pf(12), _cover, _title, false);
                 float y = coverRect.Bottom + Ui.P(18);
-                using (var fTitle = Ui.Font(19f, FontStyle.Bold))
+                var fTitle = Ui.Font(19f, FontStyle.Bold);
                     Ui.DrawText(g, _title, fTitle, t.Text, new RectangleF(pad, y, W - 2 * pad, Ui.P(30)), Ui.SfCenter);
                 y += Ui.P(34);
                 if (!string.IsNullOrEmpty(_artist))
                 {
-                    using (var fArtist = Ui.Font(14f))
+                    var fArtist = Ui.Font(14f);
                         Ui.DrawText(g, _artist, fArtist, t.Text2, new RectangleF(pad, y, W - 2 * pad, Ui.P(24)), Ui.SfCenter);
                 }
                 y += Ui.P(28);
                 if (!string.IsNullOrEmpty(_albumLine))
                 {
-                    using (var fAlbum = Ui.Font(12.5f))
+                    var fAlbum = Ui.Font(12.5f);
                         Ui.DrawText(g, _albumLine, fAlbum, t.Text3, new RectangleF(pad, y, W - 2 * pad, Ui.P(20)), Ui.SfCenter);
                 }
             }
@@ -176,10 +176,8 @@ namespace Ultra.Screens
                             g.DrawEllipse(pen, r.X + r.Width * 0.16f, r.Y + r.Height * 0.16f, r.Width * 0.68f, r.Height * 0.68f);
                         if (letter.Length > 0)
                         {
-                            using (var f = new Font(Ui.FontFamily, r.Height * 0.34f, FontStyle.Bold, GraphicsUnit.Pixel))
-                            using (var b = new SolidBrush(Ui.Blend(t.Text2, t.SurfaceHi, 0.35f)))
-                            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                                g.DrawString(letter, f, b, r.X + r.Width / 2f, r.Y + r.Height / 2f - r.Height * 0.01f, sf);
+                            var f = Ui.Font(r.Height * 0.34f / Ui.Scale, FontStyle.Bold);
+                            g.DrawString(letter, f, Ui.Brush(Ui.Blend(t.Text2, t.SurfaceHi, 0.35f)), r.X + r.Width / 2f, r.Y + r.Height / 2f - r.Height * 0.01f, Ui.SfCenter);
                         }
                         else Ico.Draw(g, Ico.MusicNote, t.Text3, r.X + r.Width / 2f, r.Y + r.Height / 2f, r.Height * 0.34f);
                     }
@@ -227,10 +225,17 @@ namespace Ultra.Screens
             BtnSecondary.Click += (s, e) => _main.ActShowDetails();
             BtnDismiss.Click += (s, e) => _main.ActDismissError();
             Controls.Add(BtnPrimary); Controls.Add(BtnSecondary); Controls.Add(BtnDismiss);
+            // The spinner timer only runs while a loading state is actually on screen.
             _anim = new Timer { Interval = 30 };
-            _anim.Tick += (s, e) => { _angle = (_angle + 9f) % 360f; if (Visible && Current == Kind.Loading) Invalidate(); };
-            _anim.Start();
+            _anim.Tick += (s, e) =>
+            {
+                if (!Visible || Current != Kind.Loading || !_main.AnimationsEnabled) { _anim.Stop(); return; }
+                _angle = (_angle + 9f) % 360f;
+                Invalidate();
+            };
         }
+
+        private void StartAnim() { if (_main.AnimationsEnabled && !_anim.Enabled) _anim.Start(); }
 
         public void ApplyTheme() { BackColor = Theme.Current.Bg; Invalidate(); }
 
@@ -242,6 +247,7 @@ namespace Ultra.Screens
             BtnPrimary.Text = "Отмена"; BtnPrimary.Primary = false;
             Relayout();
             Invalidate();
+            if (Visible) StartAnim();
             if (Visible && Focused) BtnPrimary.Focus();
         }
 
@@ -251,17 +257,18 @@ namespace Ultra.Screens
             _title = title; _message = message ?? ""; _hint = hint ?? "";
             _isCancel = false; _canCancel = false; _canRetry = canRetry; _canDetails = canDetails; _canDismiss = canDismiss;
             BtnPrimary.Text = "Повторить"; BtnPrimary.Primary = true;
+            if (_anim.Enabled) _anim.Stop();
             Relayout();
             Invalidate();
             if (Visible && _canRetry) BtnPrimary.Focus();
         }
 
-        public void Clear() { Current = Kind.None; Invalidate(); }
+        public void Clear() { Current = Kind.None; if (_anim.Enabled) _anim.Stop(); Invalidate(); }
 
         public void RelayoutPublic() { Relayout(); Invalidate(); }
 
         protected override void OnResize(EventArgs e) { base.OnResize(e); Relayout(); }
-        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible) Relayout(); }
+        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible) { Relayout(); if (Current == Kind.Loading) StartAnim(); } else if (_anim.Enabled) _anim.Stop(); }
 
         protected override void WndProc(ref Message m)
         {
@@ -307,6 +314,7 @@ namespace Ultra.Screens
         }
 
         private RectangleF _iconRect, _titleRect, _messageRect, _hintRect;
+        private static readonly StringFormat SfWrapCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord };
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -333,22 +341,18 @@ namespace Ultra.Screens
                 Ico.Draw(g, Ico.ErrorOutline, t.Error, cx, cy, Ui.Pf(30));
             }
 
-            using (var f = Ui.Font(17.5f, FontStyle.Bold))
+            var f = Ui.Font(17.5f, FontStyle.Bold);
                 Ui.DrawText(g, _title, f, t.Text, _titleRect, Ui.SfCenter);
 
             if (!string.IsNullOrEmpty(_message))
             {
-                using (var f = Ui.Font(13.5f))
-                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord })
-                using (var b = new SolidBrush(t.Text2))
-                    g.DrawString(_message, f, b, _messageRect, sf);
+                var fMsg = Ui.Font(13.5f);
+                g.DrawString(_message, fMsg, Ui.Brush(t.Text2), _messageRect, SfWrapCenter);
             }
             if (!string.IsNullOrEmpty(_hint))
             {
-                using (var f = Ui.Font(12.5f))
-                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord })
-                using (var b = new SolidBrush(t.Text3))
-                    g.DrawString(_hint, f, b, _hintRect, sf);
+                var fHint = Ui.Font(12.5f);
+                g.DrawString(_hint, fHint, Ui.Brush(t.Text3), _hintRect, SfWrapCenter);
             }
         }
     }
