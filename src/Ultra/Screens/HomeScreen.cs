@@ -77,7 +77,8 @@ namespace Ultra.Screens
         private int _buttonsBottom;
 
         private int RecentsHeight => _recentCount <= 0 ? 0 : Ui.P(28) + Ui.P(24) + _recentCount * Ui.P(40);
-        private int BlockHeight => Ui.P(40) + (RecentsHeight > 0 ? Ui.P(22) + RecentsHeight : Ui.P(8));
+        private int HeadHeight => Ui.Strofy ? Ui.P(108) : 0;
+        private int BlockHeight => HeadHeight + Ui.P(40) + (RecentsHeight > 0 ? Ui.P(22) + RecentsHeight : Ui.P(8));
 
         public void LayoutAll()
         {
@@ -88,7 +89,7 @@ namespace Ultra.Screens
             int blockH = BlockHeight;
             // vertically centred block (slightly above geometric centre for optical balance)
             int top = Math.Max(Ui.P(24), (Height - blockH) / 2 - Ui.P(20));
-            _buttonsTop = top;
+            _buttonsTop = top + HeadHeight;
             if (totalW > cw)
             {
                 int by = _buttonsTop;
@@ -147,15 +148,30 @@ namespace Ultra.Screens
                 Ui.DrawText(g, "Отпустите, чтобы открыть", fDrop, t.Accent, new RectangleF(cx, Ui.P(18), cw, Ui.P(24)), Ui.SfCenter);
             }
 
+            // «Строфы» landing header: small mono eyebrow + large centered title (as in HolychordsParser).
+            if (t.Strofy)
+            {
+                float hy = _buttonsTop - Ui.P(106);
+                Ui.DrawText(g, "ultra → libmpv", Ui.Mono(11f), t.Text3, new RectangleF(cx, hy, cw, Ui.P(18)), Ui.SfCenter);
+                Ui.DrawText(g, "Файл или ссылка", Ui.Font(30f, FontStyle.Bold), t.Text, new RectangleF(cx, hy + Ui.P(24), cw, Ui.P(46)), Ui.SfCenter);
+            }
+
             // Hint under buttons (or error)
-            var fHint = Ui.Font(12.5f);
+            var fHint = Ui.Font(t.Strofy ? 12f : 12.5f);
             Ui.DrawText(g, ReasonText, fHint, _main.LastError != null ? t.Error : t.Text3, new RectangleF(cx, _buttonsBottom, cw, Ui.P(22)), Ui.SfCenter);
 
             int y = RecentsTop;
             if (_recentCount > 0)
             {
-                var fHead = Ui.Font(12f, FontStyle.Bold);
-                Ui.DrawText(g, "Недавнее", fHead, t.Text2, new RectangleF(cx, y, Ui.P(120), Ui.P(28)), Ui.SfLeft);
+                if (t.Strofy)
+                {
+                    Ui.DrawText(g, "НЕДАВНЕЕ", Ui.Mono(10f, FontStyle.Bold), t.Text3, new RectangleF(cx, y, cw, Ui.P(28)), Ui.SfCenter);
+                }
+                else
+                {
+                    var fHead = Ui.Font(12f, FontStyle.Bold);
+                    Ui.DrawText(g, "Недавнее", fHead, t.Text2, new RectangleF(cx, y, Ui.P(120), Ui.P(28)), Ui.SfLeft);
+                }
                 y += Ui.P(28);
 
                 int rx = cx, rw = cw;
@@ -281,6 +297,40 @@ namespace Ultra.Screens
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
             bool en = Enabled;
+            if (t.Strofy)
+            {
+                // «Строфы»: 8px-radius inverted-ink primary button, transparent outlined secondary.
+                var sr = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+                float rad = Ui.Pf(8);
+                if (Primary)
+                {
+                    Color pg = en ? (_hover ? t.AccentHover : t.Accent) : t.SurfaceHi2;
+                    if (_down && en) pg = Ui.Blend(t.AccentHover, t.Bg, 0.2f);
+                    Ui.FillRound(g, pg, sr, rad);
+                }
+                else
+                {
+                    if (_hover || _down) Ui.FillRound(g, _down ? t.SurfaceHi2 : t.SurfaceHi, sr, rad);
+                    Ui.StrokeRound(g, _hover ? t.Text2 : t.Border, sr, rad, 1f);
+                }
+                if (Focused && ShowFocusCues) Ui.StrokeRound(g, t.Text, new RectangleF(1.5f, 1.5f, Width - 3, Height - 3), rad, 1.5f);
+                Color sfg = Primary ? (en ? t.OnAccent : t.Text3) : (en ? t.Text : t.Text3);
+                float scx = Width / 2f, scy = Height / 2f;
+                var sf = Ui.Font(TextSize, FontStyle.Bold);
+                float stw = 0;
+                if (!string.IsNullOrEmpty(Text)) stw = g.MeasureString(Text, sf, 1000, StringFormat.GenericTypographic).Width;
+                float sgw = string.IsNullOrEmpty(Glyph) ? 0 : Ui.Pf(17);
+                float stotal = stw + (sgw > 0 ? sgw + (string.IsNullOrEmpty(Text) ? 0 : Ui.Pf(7)) : 0);
+                float sx = scx - stotal / 2f;
+                if (sgw > 0)
+                {
+                    Ico.Draw(g, Glyph, sfg, sx + sgw / 2f, scy, Ui.Pf(17));
+                    sx += sgw + Ui.Pf(7);
+                }
+                if (!string.IsNullOrEmpty(Text))
+                    g.DrawString(Text, sf, Ui.Brush(sfg), new RectangleF(sx, 0, Math.Max(10, Width - sx), Height), Ui.SfLeft);
+                return;
+            }
             Color bg = Primary ? (en ? (_hover ? t.AccentHover : t.Accent) : t.SurfaceHi2) : (_hover ? t.SurfaceHi : t.SurfaceHi);
             if (!Primary && _down) bg = t.SurfaceHi2;
             if (Primary && _down && en) bg = Ui.Blend(t.AccentHover, Color.Black, 0.12f);
@@ -331,9 +381,10 @@ namespace Ultra.Screens
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
-            var f = Ui.Font(12.5f);
-            g.DrawString(Text, f, Ui.Brush(_hover ? t.Accent : t.Text2), new RectangleF(0, 0, Width, Height), SfFar);
-            if (_hover || Focused)
+            var f = Ui.Font(12.5f, t.Strofy ? FontStyle.Bold : FontStyle.Regular);
+            Color col = t.Strofy ? (_hover ? t.Text : t.Text2) : (_hover ? t.Accent : t.Text2);
+            g.DrawString(Text, f, Ui.Brush(col), new RectangleF(0, 0, Width, Height), SfFar);
+            if ((_hover || Focused) && !t.Strofy)
                 g.FillRectangle(Ui.Brush(Focused ? t.Accent : t.Text2), Width - Ui.Pf(48), Height - Ui.Pf(3), Ui.Pf(48), Ui.Pf(1));
         }
     }

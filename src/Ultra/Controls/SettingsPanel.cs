@@ -112,7 +112,8 @@ namespace Ultra.Controls
         {
             var s = Settings.Current;
             var t = Theme.Current;
-            BackColor = t.Surface;
+            Color pageBg = t.Strofy ? t.Bg : t.Surface;
+            BackColor = pageBg;
             _close.ForeColorOverride = t.Text; _close.ShowThemeAccent = true;
             int keepScroll = Math.Max(0, -_scroll.AutoScrollPosition.Y);
             _scroll.SuspendLayout();
@@ -123,7 +124,7 @@ namespace Ultra.Controls
             _scroll.Controls.CopyTo(old, 0);
             _scroll.Controls.Clear();
             foreach (var c in old) { try { c.Dispose(); } catch { } }
-            _scroll.BackColor = t.Surface;
+            _scroll.BackColor = pageBg;
             _scroll.AutoScrollMinSize = Size.Empty;
             int W = Math.Max(300, Width);
             _builtWidth = Width;
@@ -136,7 +137,7 @@ namespace Ultra.Controls
                 var l = new Label
                 {
                     Text = text, Font = Ui.Font(size, bold ? FontStyle.Bold : FontStyle.Regular), ForeColor = color,
-                    BackColor = t.Surface, AutoSize = false, Location = new Point(x, yy), Size = new Size(w, h),
+                    BackColor = pageBg, AutoSize = false, Location = new Point(x, yy), Size = new Size(w, h),
                     TextAlign = align, UseMnemonic = false
                 };
                 _scroll.Controls.Add(l);
@@ -145,9 +146,24 @@ namespace Ultra.Controls
 
             void Section(string title)
             {
-                y += Ui.P(14);
-                Lbl(title, 11.5f, true, t.Text3, pad, y, cw, Ui.P(24));
-                y += Ui.P(26);
+                y += Ui.P(t.Strofy ? 16 : 14);
+                if (t.Strofy)
+                {
+                    // «Строфы»: small uppercase monospace caption with tracking, like "НАСТРОЙКИ" in HolychordsParser.
+                    var l = new Label
+                    {
+                        Text = title.ToUpperInvariant(), Font = Ui.Mono(10.5f, FontStyle.Bold), ForeColor = t.Text3,
+                        BackColor = pageBg, AutoSize = false, Location = new Point(pad, y), Size = new Size(cw, Ui.P(22)),
+                        TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false
+                    };
+                    _scroll.Controls.Add(l);
+                    y += Ui.P(24);
+                }
+                else
+                {
+                    Lbl(title, 11.5f, true, t.Text3, pad, y, cw, Ui.P(24));
+                    y += Ui.P(26);
+                }
             }
 
             SegmentedControl Seg(string[] items, int selected, Action<int> onChange, int yy, int x, int w)
@@ -191,6 +207,12 @@ namespace Ultra.Controls
 
             // ---------------- Оформление ----------------
             Section("Оформление");
+            LabeledSegmented("Стиль интерфейса", "Ultra — цветной; Строфы — монохромный, Golos Text и JetBrains Mono", new[] { "Ultra", "Строфы" }, s.Style == "strofy" ? 1 : 0, i =>
+            {
+                s.Style = i == 1 ? "strofy" : "ultra";
+                _main.OnSettingsChanged();
+                Rebuild();
+            });
             LabeledSegmented("Тема", null, new[] { "Тёмная", "Светлая" }, s.Theme == "light" ? 1 : 0, i =>
             {
                 s.Theme = i == 1 ? "light" : "dark";
@@ -198,7 +220,8 @@ namespace Ultra.Controls
                 Rebuild();
             });
 
-            // Accent dots
+            // Accent dots (colour style only — «Строфы» is strictly monochrome)
+            if (!t.Strofy)
             {
                 Lbl("Акцент", 13.5f, false, t.Text, pad, y, Ui.P(100), Ui.P(34));
                 var dots = new AccentDots(s.Accent) { Location = new Point(W - pad - Ui.P(152), y + Ui.P(1)), Size = new Size(Ui.P(152), Ui.P(32)) };
@@ -536,11 +559,19 @@ namespace Ultra.Controls
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
-            using (var b = new SolidBrush(t.Surface)) g.FillRectangle(b, ClientRectangle);
+            using (var b = new SolidBrush(t.Strofy ? t.Bg : t.Surface)) g.FillRectangle(b, ClientRectangle);
             using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0.5f, 0, 0.5f, Height);
-            var f = Ui.Font(15f, FontStyle.Bold);
+            if (t.Strofy)
+            {
+                // Minimal caption: small uppercase monospace, inkFaint — like「НАСТРОЙКИ」in HolychordsParser.
+                Ui.DrawText(g, "НАСТРОЙКИ", Ui.Mono(10.5f, FontStyle.Bold), t.Text3, new RectangleF(Ui.P(20), 0, Width - Ui.P(70), Ui.P(52)), Ui.SfLeft);
+            }
+            else
+            {
+                var f = Ui.Font(15f, FontStyle.Bold);
                 Ui.DrawText(g, "Настройки", f, t.Text, new RectangleF(Ui.P(20), 0, Width - Ui.P(70), Ui.P(52)), Ui.SfLeft);
-            using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0, Ui.P(52) - 0.5f, Width, Ui.P(52) - 0.5f);
+                using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0, Ui.P(52) - 0.5f, Width, Ui.P(52) - 0.5f);
+            }
         }
     }
 

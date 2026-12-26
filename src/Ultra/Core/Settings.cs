@@ -11,6 +11,7 @@ namespace Ultra.Core
     {
         public string Theme = "dark";          // dark | light
         public string Accent = "indigo";        // indigo | teal | amber | rose
+        public string Style = "ultra";          // ultra (accent colours) | strofy (monochrome, Golos Text)
         public string Hwdec = "auto-safe";      // auto-safe | auto | no
         public double Volume = 100;
         public bool Muted;
@@ -117,6 +118,7 @@ namespace Ultra.Core
             object v;
             if (d.TryGetValue("Theme", out v) && (string)v == "light") s.Theme = "light";
             if (d.TryGetValue("Accent", out v) && v != null && (v as string) is string a && (a == "indigo" || a == "teal" || a == "amber" || a == "rose")) s.Accent = a;
+            if (d.TryGetValue("Style", out v) && (v as string) is string st && (st == "ultra" || st == "strofy")) s.Style = st;
             if (d.TryGetValue("Hwdec", out v) && (v as string) is string hw && (hw == "auto-safe" || hw == "auto" || hw == "no")) s.Hwdec = hw;
             if (d.TryGetValue("Volume", out v) && DblVal(v) is double vol) s.Volume = Math.Max(0, Math.Min(130, vol));
             if (d.TryGetValue("Muted", out v) && BoolVal(v) is bool m) s.Muted = m;
@@ -156,7 +158,7 @@ namespace Ultra.Core
                 // Serialize manually to keep PascalCase & avoid ignoring runtime fields
                 var d = new Dictionary<string, object>
                 {
-                    ["Theme"] = Theme, ["Accent"] = Accent, ["Hwdec"] = Hwdec, ["Volume"] = Volume, ["Muted"] = Muted,
+                    ["Theme"] = Theme, ["Accent"] = Accent, ["Style"] = Style, ["Hwdec"] = Hwdec, ["Volume"] = Volume, ["Muted"] = Muted,
                     ["Speed"] = Speed, ["RememberPosition"] = RememberPosition, ["ResumePrompt"] = ResumePrompt, ["AutoSubs"] = AutoSubs,
                     ["SubBg"] = SubBg, ["SubSize"] = SubSize, ["AutoQueueFolder"] = AutoQueueFolder, ["LiteMode"] = LiteMode,
                     ["ShowClock"] = ShowClock, ["NativeFrame"] = NativeFrame, ["CompactAudio"] = CompactAudio,
@@ -173,7 +175,7 @@ namespace Ultra.Core
         public void ResetDefaults()
         {
             var def = new Settings();
-            Theme = def.Theme; Accent = def.Accent; Hwdec = def.Hwdec; Volume = def.Volume; Muted = def.Muted; Speed = def.Speed;
+            Theme = def.Theme; Accent = def.Accent; Style = def.Style; Hwdec = def.Hwdec; Volume = def.Volume; Muted = def.Muted; Speed = def.Speed;
             RememberPosition = def.RememberPosition; ResumePrompt = def.ResumePrompt; AutoSubs = def.AutoSubs; SubBg = def.SubBg;
             SubSize = def.SubSize; AutoQueueFolder = def.AutoQueueFolder; LiteMode = def.LiteMode; ShowClock = def.ShowClock;
             NativeFrame = def.NativeFrame; CompactAudio = def.CompactAudio; SaveDir = def.SaveDir; YtDlpAutoUpdate = def.YtDlpAutoUpdate;

@@ -78,10 +78,12 @@ namespace Ultra.Controls
             base.OnResize(e);
             if (Width > 0 && Height > 0)
             {
-                try { using (var p = Ui.Round(new RectangleF(0, 0, Width, Height), Ui.Pf(16))) Region = new Region(p); } catch { }
+                try { using (var p = Ui.Round(new RectangleF(0, 0, Width, Height), Ui.Pf(StrofyRadius()))) Region = new Region(p); } catch { }
             }
             LayoutRects();
         }
+
+        private static float StrofyRadius() => Theme.Current != null && Theme.Current.Strofy ? 10f : 16f;
 
         private void LayoutRects()
         {
@@ -200,8 +202,8 @@ namespace Ultra.Controls
             var t = Theme.Current;
             var p = _main.Player;
             g.Clear(t.Surface);
-            using (var pen = new Pen(t.BorderStrong, 1f))
-            using (var path = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(16)))
+            using (var pen = new Pen(t.Strofy ? t.Border : t.BorderStrong, 1f))
+            using (var path = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(StrofyRadius())))
                 g.DrawPath(pen, path);
 
             LayoutRects();

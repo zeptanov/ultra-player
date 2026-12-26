@@ -217,11 +217,27 @@ namespace Ultra.Controls
             var g = e.Graphics;
             Ui.HighQuality(g);
             var t = Theme.Current;
-            Color bg = t.Dark ? Color.FromArgb(0xF6, 0x20, 0x23, 0x29) : Color.FromArgb(0xFC, 0xFF, 0xFF, 0xFF);
-            Color border = t.Dark ? Color.FromArgb(0x40, 0x44, 0x4D) : Color.FromArgb(0xDD, 0xE0, 0xE4);
-            Ui.FillRound(g, bg, new RectangleF(0, 0, Width, Height), Ui.Pf(13));
-            Ui.StrokeRound(g, border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(13), 1f);
+            if (t.Strofy)
+            {
+                float rad = Ui.Pf(10);
+                Ui.FillRound(g, t.Surface, new RectangleF(0, 0, Width, Height), rad);
+                Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), rad, 1f);
+            }
+            else
+            {
+                Color bg = t.Dark ? Color.FromArgb(0xF6, 0x20, 0x23, 0x29) : Color.FromArgb(0xFC, 0xFF, 0xFF, 0xFF);
+                Color border = t.Dark ? Color.FromArgb(0x40, 0x44, 0x4D) : Color.FromArgb(0xDD, 0xE0, 0xE4);
+                Ui.FillRound(g, bg, new RectangleF(0, 0, Width, Height), Ui.Pf(13));
+                Ui.StrokeRound(g, border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(13), 1f);
+            }
 
+            bool strofy = t.Strofy;
+            if (strofy)
+            {
+                // «Строфы»: flat surface menu with 1px line border and ink hover rows (10px radius).
+                Ui.FillRound(g, t.Surface, new RectangleF(0, 0, Width, Height), Ui.Pf(10));
+                Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(10), 1f);
+            }
             bool anyCheck = false, anyGlyph = false;
             foreach (var it in _items) { if (it.Checked) anyCheck = true; if (!string.IsNullOrEmpty(it.Glyph) && !it.Separator && !it.Header) anyGlyph = true; }
             int checkW = anyCheck ? _checkCol : 0;
@@ -233,7 +249,8 @@ namespace Ultra.Controls
                 var it = _items[i];
                 if (it.Separator)
                 {
-                    g.DrawLine(Ui.Pen(t.Dark ? Color.FromArgb(0x33, 0x37, 0x40) : Color.FromArgb(0xE2, 0xE5, 0xE9), 1f), Ui.Pf(12), y + _sepH / 2f, Width - Ui.Pf(12), y + _sepH / 2f);
+                    Color sep = strofy ? t.Border : (t.Dark ? Color.FromArgb(0x33, 0x37, 0x40) : Color.FromArgb(0xE2, 0xE5, 0xE9));
+                    g.DrawLine(Ui.Pen(sep, 1f), Ui.Pf(12), y + _sepH / 2f, Width - Ui.Pf(12), y + _sepH / 2f);
                     y += _sepH; continue;
                 }
                 if (it.Header)
@@ -243,7 +260,8 @@ namespace Ultra.Controls
                 }
                 var row = new RectangleF(_padX, y + Ui.Pf(1), Width - 2 * _padX, _itemH - Ui.Pf(2));
                 bool hl = i == _sel || i == _hot;
-                if (hl && it.Enabled) Ui.FillRound(g, t.Dark ? Color.FromArgb(0x34, 0x38, 0x41) : Color.FromArgb(0xEE, 0xEF, 0xF2), row, Ui.Pf(9));
+                Color hlCol = strofy ? t.SurfaceHi : (t.Dark ? Color.FromArgb(0x34, 0x38, 0x41) : Color.FromArgb(0xEE, 0xEF, 0xF2));
+                if (hl && it.Enabled) Ui.FillRound(g, hlCol, row, Ui.Pf(strofy ? 6 : 9));
 
                 float x = _padX + Ui.Pf(2);
                 Color fg = !it.Enabled ? t.Text3 : (it.Tint ?? t.Text);
@@ -309,7 +327,8 @@ namespace Ultra.Controls
             if (y2 < area.Top + Ui.P(50)) y2 = area.Top + Ui.P(50);
             var nb = new Rectangle(x2, y2, w, h);
             if (toast.Bounds != nb) toast.Bounds = nb;
-            using (var p = Ui.Round(new RectangleF(0, 0, toast.Width, toast.Height), Ui.Pf(19))) toast.Region = new Region(p);
+            float regionRad = Theme.Current != null && Theme.Current.Strofy ? Ui.Pf(8) : Ui.Pf(19);
+            using (var p = Ui.Round(new RectangleF(0, 0, toast.Width, toast.Height), regionRad)) toast.Region = new Region(p);
             toast.Invalidate();
             if (!toast.Visible) toast.Show(owner);
             toast.BringToFront();
@@ -320,6 +339,13 @@ namespace Ultra.Controls
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
             var full = new RectangleF(0, 0, Width, Height);
+            if (t.Strofy)
+            {
+                // «Строфы」 toast: ink pill with onInk text, 8px corners.
+                Ui.FillRound(g, t.Text, full, Ui.Pf(8));
+                g.DrawString(_text, Ui.Font(12.5f, FontStyle.Bold), Ui.Brush(t.OnAccent), ClientRectangle, Ui.SfCenter);
+                return;
+            }
             Ui.FillRound(g, t.Dark ? Color.FromArgb(0xF2, 0x24, 0x27, 0x2F) : Color.FromArgb(0xF2, 0x1F, 0x22, 0x28), full, Height / 2f);
             Ui.StrokeRound(g, t.Dark ? Color.FromArgb(0x44, 0x49, 0x54) : Color.FromArgb(0x30, 0x33, 0x3A), new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Height / 2f, 1f);
             g.DrawString(_text, Ui.Font(13f), Ui.Brush(Color.FromArgb(0xF2, 0xF3, 0xF5)), ClientRectangle, Ui.SfCenter);

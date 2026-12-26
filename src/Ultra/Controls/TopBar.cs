@@ -7,13 +7,15 @@ using Ultra.UI;
 
 namespace Ultra.Controls
 {
-    /// <summary>Top bar: brand + current title (drag region) and window caption buttons.</summary>
+    /// <summary>Top bar: brand + current title (drag region) and window caption buttons.
+    /// In the «Строфы» style it becomes a minimal title bar: theme switch (sun/moon) on the left,
+    /// centered caption, traffic-light window buttons on the right.</summary>
     internal sealed class TopBar : Control
     {
         private readonly MainForm _main;
         private RectangleF _minR, _maxR, _closeR, _titleR;
-        private int _hot = -1; // 1 min, 2 max, 3 close
-        private bool _showCloseTip;
+        private RectangleF _swLightR, _swDarkR;
+        private int _hot = -1; // 1 min, 2 max, 3 close, 4 light theme, 5 dark theme
 
         public TopBar(MainForm main)
         {
@@ -24,18 +26,44 @@ namespace Ultra.Controls
 
         private new void Layout()
         {
+            var t = Theme.Current;
+            if (t != null && t.Strofy)
+            {
+                // Theme switch capsule (sun / moon): two 30x26 items inside a 2px-padded pill.
+                float swX = Ui.Pf(12);
+                float swW = Ui.Pf(30) * 2 + Ui.Pf(4), swH = Ui.Pf(26) + Ui.Pf(4);
+                float swY = (Height - swH) / 2f;
+                _swLightR = new RectangleF(swX + Ui.Pf(2), swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
+                _swDarkR = new RectangleF(_swLightR.Right, swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
+                _titleR = new RectangleF(Ui.Pf(90), 0, Math.Max(0, Width - Ui.Pf(180)), Height);
+
+                // Traffic lights, right to left: red (close), yellow (minimize), green (maximize/restore).
+                float hit = Ui.Pf(34), cy = Height / 2f;
+                float right = Width - Ui.Pf(12);
+                _closeR = new RectangleF(right - hit, cy - hit / 2f, hit, hit);
+                _minR = new RectangleF(_closeR.X - hit - Ui.Pf(2), cy - hit / 2f, hit, hit);
+                _maxR = new RectangleF(_minR.X - hit - Ui.Pf(2), cy - hit / 2f, hit, hit);
+                return;
+            }
+            _swLightR = _swDarkR = RectangleF.Empty;
             float bw = Ui.Pf(44), bh = Ui.Pf(30);
-            float right = Width - Ui.Pf(6);
-            float cy = Height / 2f;
-            _closeR = new RectangleF(right - bw, cy - bh / 2, bw, bh);
-            _maxR = new RectangleF(_closeR.X - bw - Ui.Pf(2), cy - bh / 2, bw, bh);
-            _minR = new RectangleF(_maxR.X - bw - Ui.Pf(2), cy - bh / 2, bw, bh);
+            float rr = Width - Ui.Pf(6);
+            float cyc = Height / 2f;
+            _closeR = new RectangleF(rr - bw, cyc - bh / 2, bw, bh);
+            _maxR = new RectangleF(_closeR.X - bw - Ui.Pf(2), cyc - bh / 2, bw, bh);
+            _minR = new RectangleF(_maxR.X - bw - Ui.Pf(2), cyc - bh / 2, bw, bh);
             float brandW = Ui.Pf(24 + 34 + 10);
             _titleR = new RectangleF(Ui.Pf(12) + brandW, 0, Math.Max(0, _minR.X - Ui.Pf(16) - (Ui.Pf(12) + brandW)), Height);
         }
 
         private int Hit(Point p)
         {
+            var t = Theme.Current;
+            if (t != null && t.Strofy)
+            {
+                if (_swLightR.Contains(p)) return 4;
+                if (_swDarkR.Contains(p)) return 5;
+            }
             if (_closeR.Contains(p)) return 3;
             if (_maxR.Contains(p)) return 2;
             if (_minR.Contains(p)) return 1;
@@ -51,9 +79,14 @@ namespace Ultra.Controls
             {
                 _hot = h;
                 TipWindow.HideTip();
+                var t = Theme.Current;
+                bool strofy = t != null && t.Strofy;
                 if (h == 1) TipWindow.ShowAt("Свернуть", RectangleToScreen(Rectangle.Round(_minR)), false);
                 else if (h == 2) TipWindow.ShowAt(_main.WindowState == FormWindowState.Maximized ? "Восстановить" : "Развернуть", RectangleToScreen(Rectangle.Round(_maxR)), false);
                 else if (h == 3) TipWindow.ShowAt("Закрыть", RectangleToScreen(Rectangle.Round(_closeR)), false);
+                else if (h == 4) TipWindow.ShowAt("Светлая тема", RectangleToScreen(Rectangle.Round(_swLightR)), false);
+                else if (h == 5) TipWindow.ShowAt("Тёмная тема", RectangleToScreen(Rectangle.Round(_swDarkR)), false);
+                Cursor = (strofy && h >= 4) ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
             base.OnMouseMove(e);
@@ -61,7 +94,7 @@ namespace Ultra.Controls
 
         protected override void OnMouseLeave(EventArgs e)
         {
-            _hot = -1; TipWindow.HideTip(); Invalidate(); base.OnMouseLeave(e);
+            _hot = -1; TipWindow.HideTip(); Cursor = Cursors.Default; Invalidate(); base.OnMouseLeave(e);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -69,6 +102,8 @@ namespace Ultra.Controls
             if (e.Button == MouseButtons.Left)
             {
                 int h = Hit(e.Location);
+                if (h == 4) { _main.SwitchTheme(false); return; }
+                if (h == 5) { _main.SwitchTheme(true); return; }
                 if (h == 1) { _main.WindowState = FormWindowState.Minimized; return; }
                 if (h == 2) { _main.ToggleMaximize(); return; }
                 if (h == 3) { _main.Close(); return; }
@@ -97,6 +132,11 @@ namespace Ultra.Controls
             var g = e.Graphics;
             Ui.HighQuality(g);
             var t = Theme.Current;
+            if (t.Strofy)
+            {
+                PaintStrofy(g, t);
+                return;
+            }
             using (var b = new SolidBrush(t.TitleBar)) g.FillRectangle(b, ClientRectangle);
             using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0, Height - 0.5f, Width, Height - 0.5f);
 
@@ -107,14 +147,14 @@ namespace Ultra.Controls
             Ui.FillRound(g, t.Accent, mark, Ui.Pf(6));
             Ico.Draw(g, Ico.Play, t.OnAccent, mark.X + mark.Width / 2f + Ui.Pf(0.5f), mark.Y + mark.Height / 2f, Ui.Pf(15));
             var fb = Ui.Font(12.5f, FontStyle.Bold);
-                Ui.DrawText(g, "Ultra", fb, t.TitleBarText, new RectangleF(mark.Right + Ui.Pf(8), 0, Ui.Pf(60), Height), Ui.SfLeft);
+            Ui.DrawText(g, "Ultra", fb, t.TitleBarText, new RectangleF(mark.Right + Ui.Pf(8), 0, Ui.Pf(60), Height), Ui.SfLeft);
 
             // Current title
             string title = _main.WindowTitleText;
             if (!string.IsNullOrEmpty(title))
             {
                 var f = Ui.Font(12.5f);
-                    Ui.DrawText(g, title, f, t.TitleBarText2, _titleR, Ui.SfLeft);
+                Ui.DrawText(g, title, f, t.TitleBarText2, _titleR, Ui.SfLeft);
             }
 
             // Caption buttons
@@ -122,6 +162,57 @@ namespace Ultra.Controls
             DrawCaptionButton(g, _minR, 1, t, "min", false);
             DrawCaptionButton(g, _maxR, 2, t, max ? "restore" : "max", false);
             DrawCaptionButton(g, _closeR, 3, t, "close", false);
+        }
+
+        /// <summary>Minimal monochrome title bar:「Строфы」— theme capsule left, caption centered, traffic lights right.</summary>
+        private void PaintStrofy(Graphics g, Theme t)
+        {
+            using (var b = new SolidBrush(t.TitleBar)) g.FillRectangle(b, ClientRectangle);
+
+            // Sun / moon capsule
+            float cx0 = _swLightR.X - Ui.Pf(2), cy0 = _swLightR.Y - Ui.Pf(2);
+            float cw = _swDarkR.Right - _swLightR.X + Ui.Pf(4), ch = _swLightR.Height + Ui.Pf(4);
+            var outer = new RectangleF(cx0, cy0, cw, ch);
+            Ui.StrokeRound(g, t.Border, outer, ch / 2f, 1f);
+            bool dark = t.Dark;
+            DrawSwitchItem(g, _swLightR, Ico.LightMode, !dark, t);
+            DrawSwitchItem(g, _swDarkR, Ico.DarkMode, dark, t);
+
+            // Center caption (does not steal mouse)
+            string title = _main.WindowTitleText;
+            if (string.IsNullOrEmpty(title)) title = "Ultra";
+            Ui.DrawText(g, title, Ui.Font(12.5f), t.TitleBarText2, _titleR, Ui.SfCenter);
+
+            // Traffic lights
+            bool max = _main.WindowState == FormWindowState.Maximized;
+            DrawTraffic(g, _maxR, 2, Color.FromArgb(0x28, 0xC8, 0x40), Color.FromArgb(0x1A, 0xAB, 0x29), Color.FromArgb(0xCC, 0x0B, 0x4A, 0x12), max ? Ico.Restore : Ico.OpenInFull);
+            DrawTraffic(g, _minR, 1, Color.FromArgb(0xFE, 0xBC, 0x2E), Color.FromArgb(0xDE, 0xA1, 0x23), Color.FromArgb(0xCC, 0x5A, 0x3E, 0x00), Ico.Remove);
+            DrawTraffic(g, _closeR, 3, Color.FromArgb(0xFF, 0x5F, 0x57), Color.FromArgb(0xE0, 0x44, 0x3E), Color.FromArgb(0xCC, 0x4A, 0x0F, 0x0C), Ico.Close);
+        }
+
+        private void DrawSwitchItem(Graphics g, RectangleF r, string glyph, bool active, Theme t)
+        {
+            bool hot = _hot == (active ? (t.Dark ? 5 : 4) : (t.Dark ? 4 : 5));
+            if (active) Ui.FillRound(g, t.Accent, r, r.Height / 2f);
+            else if (hot) Ui.FillRound(g, t.SurfaceHi, r, r.Height / 2f);
+            Color fg = active ? t.OnAccent : (hot ? t.Text2 : t.Text3);
+            Ico.Draw(g, glyph, fg, r.X + r.Width / 2f, r.Y + r.Height / 2f, Ui.Pf(14));
+        }
+
+        private void DrawTraffic(Graphics g, RectangleF hit, int id, Color tone, Color edgeTone, Color glyphTone, string glyph)
+        {
+            bool hot = _hot == id;
+            float cx = hit.X + hit.Width / 2f, cy = hit.Y + hit.Height / 2f;
+            float radius = Ui.Pf(9);
+            if (hot)
+            {
+                // soft glow on hover
+                using (var b = new SolidBrush(Ui.WithAlpha(tone, 70))) g.FillEllipse(b, cx - radius - Ui.Pf(3), cy - radius - Ui.Pf(3), (radius + Ui.Pf(3)) * 2, (radius + Ui.Pf(3)) * 2);
+            }
+            g.FillEllipse(Ui.Brush(tone), cx - radius, cy - radius, radius * 2, radius * 2);
+            using (var pen = new Pen(edgeTone, Math.Max(0.8f, Ui.Pf(0.8f))))
+                g.DrawEllipse(pen, cx - radius, cy - radius, radius * 2, radius * 2);
+            if (hot) Ico.Draw(g, glyph, glyphTone, cx, cy + Ui.Pf(0.5f), Ui.Pf(11));
         }
 
         private void DrawCaptionButton(Graphics g, RectangleF r, int id, Theme t, string kind, bool unused)

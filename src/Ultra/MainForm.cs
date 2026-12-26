@@ -211,15 +211,25 @@ namespace Ultra.Controls
         }
 
         // ================= Appearance =================
+        /// <summary>Instant light/dark switch from the「Строфы」title bar capsule.</summary>
+        public void SwitchTheme(bool dark)
+        {
+            string want = dark ? "dark" : "light";
+            if (S.Theme == want) return;
+            S.Theme = want;
+            OnSettingsChanged();
+        }
+
         public void ApplyAppearance()
         {
             var t = Theme.Current;
             BackColor = t.Bg;
+            _topBar.Height = Ui.TitleH;
             _home.ApplyTheme(); _audio.ApplyTheme(); _status.ApplyTheme();
             _video.BackColor = t.VideoBg;
             _videoBar.ApplyStyle(); _audioBar.ApplyStyle();
             _queuePanel.ApplyStyle();
-            _settingsPanel.BackColor = t.Surface;
+            _settingsPanel.BackColor = t.Strofy ? t.Bg : t.Surface;
             if (_settingsPanel.Visible) _settingsPanel.Rebuild();
             _topBar.Invalidate();
             _compact?.Invalidate();

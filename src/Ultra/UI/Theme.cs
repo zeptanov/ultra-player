@@ -24,13 +24,79 @@ namespace Ultra.UI
         public Color VideoBg, TitleBar, TitleBarText, TitleBarText2, ControlBtnHover, ControlBtnClose;
         // Range
         public Color Track, TrackHover;
+        // Style: false = Ultra (coloured accents), true = «Строфы» (monochrome, Golos Text + JetBrains Mono)
+        public bool Strofy;
 
         public static Theme Current { get; private set; }
         private Settings _settings;
 
-        public static Theme Make(bool dark, string accentName)
+        public static Theme Make(bool dark, string accentName, bool strofy = false)
         {
             var t = new Theme { Name = dark ? "dark" : "light", Dark = dark };
+            if (strofy)
+            {
+                // Палитра «Строфы» (HolychordsParser): canvas / surface / line / ink / inkSoft / inkFaint / hover.
+                t.Strofy = true;
+                if (dark)
+                {
+                    t.Bg = Color.FromArgb(0x0D, 0x0D, 0x0D);
+                    t.Surface = Color.FromArgb(0x17, 0x17, 0x17);
+                    t.SurfaceHi = Color.FromArgb(0x1F, 0x1F, 0x1F);
+                    t.SurfaceHi2 = Color.FromArgb(0x27, 0x27, 0x27);
+                    t.Border = Color.FromArgb(0x2A, 0x2A, 0x2A);
+                    t.BorderStrong = Color.FromArgb(0x3C, 0x3C, 0x3C);
+                    t.Veil = Color.FromArgb(0xE0, 0x0D, 0x0D, 0x0D);
+                    t.Text = Color.FromArgb(0xF2, 0xF2, 0xF2);
+                    t.Text2 = Color.FromArgb(0xA8, 0xA8, 0xA8);
+                    t.Text3 = Color.FromArgb(0x6E, 0x6E, 0x6E);
+                    t.Error = Color.FromArgb(0xF2, 0xF2, 0xF2);
+                    t.Warning = t.Text2;
+                    t.Ok = t.Text;
+                    t.Info = t.Text2;
+                    t.VideoBg = Color.FromArgb(0x0A, 0x0A, 0x0A);
+                    t.TitleBar = t.Bg;
+                    t.TitleBarText = t.Text;
+                    t.TitleBarText2 = t.Text2;
+                    t.ControlBtnHover = t.SurfaceHi;
+                    t.ControlBtnClose = Color.FromArgb(0xFF, 0x5F, 0x57);
+                    t.Track = Color.FromArgb(0x2A, 0x2A, 0x2A);
+                    t.TrackHover = Color.FromArgb(0x3C, 0x3C, 0x3C);
+                    t.Accent = t.Text;
+                    t.OnAccent = t.Bg;
+                    t.AccentHover = Color.FromArgb(0xD9, 0xD9, 0xD9);
+                    t.AccentSoft = t.SurfaceHi;
+                }
+                else
+                {
+                    t.Bg = Color.FromArgb(0xFF, 0xFF, 0xFF);
+                    t.Surface = Color.FromArgb(0xF5, 0xF5, 0xF5);
+                    t.SurfaceHi = Color.FromArgb(0xEF, 0xEF, 0xEF);
+                    t.SurfaceHi2 = Color.FromArgb(0xE7, 0xE7, 0xE7);
+                    t.Border = Color.FromArgb(0xE2, 0xE2, 0xE2);
+                    t.BorderStrong = Color.FromArgb(0xCF, 0xCF, 0xCF);
+                    t.Veil = Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF);
+                    t.Text = Color.FromArgb(0x11, 0x11, 0x11);
+                    t.Text2 = Color.FromArgb(0x5A, 0x5A, 0x5A);
+                    t.Text3 = Color.FromArgb(0x9A, 0x9A, 0x9A);
+                    t.Error = Color.FromArgb(0x11, 0x11, 0x11);
+                    t.Warning = t.Text2;
+                    t.Ok = t.Text;
+                    t.Info = t.Text2;
+                    t.VideoBg = Color.FromArgb(0x0A, 0x0A, 0x0A);
+                    t.TitleBar = t.Bg;
+                    t.TitleBarText = t.Text;
+                    t.TitleBarText2 = t.Text2;
+                    t.ControlBtnHover = t.SurfaceHi;
+                    t.ControlBtnClose = Color.FromArgb(0xFF, 0x5F, 0x57);
+                    t.Track = Color.FromArgb(0xE2, 0xE2, 0xE2);
+                    t.TrackHover = Color.FromArgb(0xCF, 0xCF, 0xCF);
+                    t.Accent = t.Text;
+                    t.OnAccent = Color.White;
+                    t.AccentHover = Color.FromArgb(0x2A, 0x2A, 0x2A);
+                    t.AccentSoft = t.SurfaceHi;
+                }
+                return t;
+            }
             Color accent, accentHover, accentSoft;
             switch (accentName)
             {
@@ -96,8 +162,9 @@ namespace Ultra.UI
 
         public static void Apply(Settings s)
         {
-            Current = Make(s.Theme != "light", s.Accent);
+            Current = Make(s.Theme != "light", s.Accent, s.Style == "strofy");
             _owner = s;
+            Ui.ResetCaches();
         }
 
         private static Settings _owner;
@@ -107,40 +174,123 @@ namespace Ultra.UI
     internal static class Ui
     {
         public const string FontFamily = "Segoe UI";
+        public const string StrofySans = "Golos Text";
+        public const string StrofyMono = "JetBrains Mono";
         public static float Scale = 1f;
+        public static bool Strofy => Theme.Current != null && Theme.Current.Strofy;
         public static event Action DpiChanged;
         public static void SetDpi(float dpi) { if (Math.Abs(dpi - Scale) > 0.001f) { Scale = dpi; ResetCaches(); DpiChanged?.Invoke(); } }
         public static int P(float dp) => (int)Math.Round(dp * Scale);
         public static float Pf(float dp) => dp * Scale;
-        public static int TitleH => P(36);
+        public static int TitleH => P(Strofy ? 48 : 36);
         public static int Pad => P(20);
         public static int Gap => P(8);
 
         // Cached GDI+ resources. Never dispose fonts/brushes/pens obtained from these helpers:
         // they are shared for the whole lifetime of the process (cleared only on DPI change).
         private static readonly System.Collections.Generic.Dictionary<long, Font> FontCache = new System.Collections.Generic.Dictionary<long, Font>();
+        private static readonly System.Collections.Generic.Dictionary<long, Font> MonoCache = new System.Collections.Generic.Dictionary<long, Font>();
         private static readonly System.Collections.Generic.Dictionary<int, SolidBrush> BrushCache = new System.Collections.Generic.Dictionary<int, SolidBrush>();
         private static readonly System.Collections.Generic.Dictionary<long, Pen> PenCache = new System.Collections.Generic.Dictionary<long, Pen>();
+
+        // Embedded Golos Text + JetBrains Mono (OFL), used by the «Строфы» style.
+        private static PrivateFontCollection _strofyPfc;
+        private static FontFamily _strofySansFamily, _strofyMonoFamily;
+        private static bool _strofyFontsTried;
+        private static readonly object StrofyFontSync = new object();
+
+        private static void EnsureStrofyFonts()
+        {
+            if (_strofyFontsTried) return;
+            lock (StrofyFontSync)
+            {
+                if (_strofyFontsTried) return;
+                _strofyFontsTried = true;
+                try
+                {
+                    var pfc = new PrivateFontCollection();
+                    var asm = Assembly.GetExecutingAssembly();
+                    AddMemoryFont(pfc, asm, "Ultra.GolosText.ttf");
+                    AddMemoryFont(pfc, asm, "Ultra.JetBrainsMono.ttf");
+                    foreach (var f in pfc.Families)
+                    {
+                        if (f.Name == StrofySans) _strofySansFamily = f;
+                        else if (f.Name == StrofyMono) _strofyMonoFamily = f;
+                    }
+                    _strofyPfc = pfc;
+                }
+                catch { /* fall back to Segoe UI / Consolas */ }
+            }
+        }
+
+        private static void AddMemoryFont(PrivateFontCollection pfc, Assembly asm, string resource)
+        {
+            using (var s = asm.GetManifestResourceStream(resource))
+            {
+                if (s == null) return;
+                var buf = new byte[s.Length];
+                int off = 0, n;
+                while ((n = s.Read(buf, off, buf.Length - off)) > 0) off += n;
+                IntPtr ptr = Marshal.AllocHGlobal(buf.Length);
+                Marshal.Copy(buf, 0, ptr, buf.Length);
+                try { pfc.AddMemoryFont(ptr, buf.Length); } finally { Marshal.FreeHGlobal(ptr); }
+            }
+        }
 
         public static void ResetCaches()
         {
             // Do not Dispose the old objects: controls may still reference them in their Font/BackColor
-            // properties. On a DPI change we only drop the cache so new lookups create scaled resources.
+            // properties. On a DPI or style change we only drop the cache so new lookups create new resources.
             lock (FontCache) FontCache.Clear();
+            lock (MonoCache) MonoCache.Clear();
             lock (BrushCache) BrushCache.Clear();
             lock (PenCache) PenCache.Clear();
             Ico.ResetCache();
         }
 
-        /// <summary>Returns a cached font (px in DIPs). Do not dispose the returned object.</summary>
+        /// <summary>Returns a cached font (px in DIPs). Do not dispose the returned object.
+        /// In the «Строфы» style the sans family is Golos Text (bold maps to the SemiBold face).</summary>
         public static Font Font(float px, FontStyle style = FontStyle.Regular)
         {
-            long key = ((long)Math.Round(px * 100f) << 8) | (uint)style;
+            bool strofy = Strofy;
+            long key = ((long)Math.Round(px * 100f) << 8) | (uint)style | (strofy ? (1L << 40) : 0L);
             lock (FontCache)
             {
                 if (FontCache.TryGetValue(key, out var f)) return f;
-                f = new Font(FontFamily, px * Scale, style, GraphicsUnit.Pixel);
+                if (strofy)
+                {
+                    EnsureStrofyFonts();
+                    if (_strofySansFamily != null)
+                    {
+                        try { f = new Font(_strofySansFamily, px * Scale, style, GraphicsUnit.Pixel); }
+                        catch { f = new Font(_strofySansFamily, px * Scale, FontStyle.Regular, GraphicsUnit.Pixel); }
+                    }
+                }
+                if (f == null) f = new Font(FontFamily, px * Scale, style, GraphicsUnit.Pixel);
                 FontCache[key] = f;
+                return f;
+            }
+        }
+
+        /// <summary>Monospace font for technical captions (JetBrains Mono in the «Строфы» style, Consolas otherwise).</summary>
+        public static Font Mono(float px, FontStyle style = FontStyle.Regular)
+        {
+            bool strofy = Strofy;
+            long key = ((long)Math.Round(px * 100f) << 8) | (uint)style | (strofy ? (1L << 40) : 0L);
+            lock (MonoCache)
+            {
+                if (MonoCache.TryGetValue(key, out var f)) return f;
+                if (strofy)
+                {
+                    EnsureStrofyFonts();
+                    if (_strofyMonoFamily != null)
+                    {
+                        try { f = new Font(_strofyMonoFamily, px * Scale, style, GraphicsUnit.Pixel); }
+                        catch { f = new Font(_strofyMonoFamily, px * Scale, FontStyle.Regular, GraphicsUnit.Pixel); }
+                    }
+                }
+                if (f == null) f = new Font("Consolas", px * Scale, style, GraphicsUnit.Pixel);
+                MonoCache[key] = f;
                 return f;
             }
         }

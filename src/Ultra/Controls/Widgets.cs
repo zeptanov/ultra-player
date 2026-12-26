@@ -72,12 +72,14 @@ namespace Ultra.Controls
             var t = Theme.Current;
             int w = Width, h = Height;
             bool enabled = Enabled && EnabledVisual;
-            Color baseFg = ForeColorOverride ?? (ShowThemeAccent ? t.Text : Color.FromArgb(0xE6, 0xEA, 0xF0));
-            Color fg = TintOverride ?? (Primary ? t.OnAccent : (Active && !ShowThemeAccent ? Color.FromArgb(0xFF, 0xFF, 0xFF) : (Active ? t.Accent : baseFg)));
+            bool strofy = t.Strofy;
+            Color baseFg = ForeColorOverride ?? (ShowThemeAccent ? (strofy ? t.Text2 : t.Text) : Color.FromArgb(0xE6, 0xEA, 0xF0));
+            Color fg = TintOverride ?? (Primary ? t.OnAccent : (Active && !ShowThemeAccent ? Color.FromArgb(0xFF, 0xFF, 0xFF) : (Active ? (strofy && ShowThemeAccent ? t.Text : t.Accent) : baseFg)));
             if (!enabled) fg = Ui.WithAlpha(ShowThemeAccent ? t.Text3 : Color.FromArgb(0xE6, 0xEA, 0xF0), ShowThemeAccent ? 255 : 90);
             var rect = new RectangleF(0, 0, w, h);
 
-            float pill = h / 2f;
+            // Ultra: full pill/round buttons. Строфы: minimal rounded-8 squares, monochrome ink active state.
+            float pill = (strofy && !(Primary && ShowBg && ShowThemeAccent)) ? Ui.Pf(8) : h / 2f;
             if (Primary && ShowBg)
             {
                 var c = enabled ? t.Accent : (ShowThemeAccent ? t.SurfaceHi2 : Color.FromArgb(0x3A, 0x3E, 0x47));
@@ -86,24 +88,32 @@ namespace Ultra.Controls
                 Ui.FillRound(g, c, new RectangleF(0, 0, w, h), pill);
                 fg = enabled ? t.OnAccent : (ShowThemeAccent ? t.Text3 : Color.FromArgb(0x9A, 0x9F, 0xA8));
             }
+            else if (strofy && ShowBg)
+            {
+                Color hoverBg = ShowThemeAccent ? t.SurfaceHi : Color.FromArgb(34, 255, 255, 255);
+                Color activeBg = ShowThemeAccent ? t.SurfaceHi : Color.FromArgb(46, 255, 255, 255);
+                if (Active) Ui.FillRound(g, activeBg, rect, pill);
+                if (_hover && enabled) Ui.FillRound(g, hoverBg, rect, pill);
+                else if (_down && enabled) Ui.FillRound(g, ShowThemeAccent ? t.SurfaceHi2 : Color.FromArgb(50, 255, 255, 255), rect, pill);
+            }
             else if (ShowBg)
             {
                 Color hoverBg = ShowThemeAccent ? Ui.WithAlpha(t.Text, t.Dark ? 24 : 18) : Color.FromArgb(34, 255, 255, 255);
                 Color activeBg = ShowThemeAccent ? Ui.WithAlpha(t.Accent, t.Dark ? 66 : 36) : Ui.WithAlpha(t.Accent, 110);
-                if (Active) Ui.FillRound(g, activeBg, new RectangleF(0, 0, w, h), pill);
-                if (_hover && enabled && !Active) Ui.FillRound(g, hoverBg, new RectangleF(0, 0, w, h), pill);
-                else if (_hover && enabled && Active) Ui.FillRound(g, ShowThemeAccent ? Ui.WithAlpha(t.Accent, t.Dark ? 90 : 54) : Color.FromArgb(56, 255, 255, 255), new RectangleF(0, 0, w, h), pill);
-                if (_down && enabled && !Active) Ui.FillRound(g, ShowThemeAccent ? Ui.WithAlpha(t.Text, 34) : Color.FromArgb(50, 255, 255, 255), new RectangleF(0, 0, w, h), pill);
+                if (Active) Ui.FillRound(g, activeBg, rect, pill);
+                if (_hover && enabled && !Active) Ui.FillRound(g, hoverBg, rect, pill);
+                else if (_hover && enabled && Active) Ui.FillRound(g, ShowThemeAccent ? Ui.WithAlpha(t.Accent, t.Dark ? 90 : 54) : Color.FromArgb(56, 255, 255, 255), rect, pill);
+                if (_down && enabled && !Active) Ui.FillRound(g, ShowThemeAccent ? Ui.WithAlpha(t.Text, 34) : Color.FromArgb(50, 255, 255, 255), rect, pill);
             }
             else if (_hover && enabled)
             {
-                Ui.FillRound(g, ShowThemeAccent ? Ui.WithAlpha(t.Text, 18) : Color.FromArgb(30, 255, 255, 255), new RectangleF(0, 0, w, h), pill);
+                Ui.FillRound(g, ShowThemeAccent ? (strofy ? t.SurfaceHi : Ui.WithAlpha(t.Text, 18)) : Color.FromArgb(30, 255, 255, 255), rect, pill);
             }
 
             // Focus ring (keyboard navigation)
             if (Focused && ShowFocusCues)
             {
-                Color ring = ShowThemeAccent ? t.Accent : Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
+                Color ring = ShowThemeAccent ? (strofy ? t.Text : t.Accent) : Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
                 Ui.StrokeRound(g, ring, new RectangleF(1, 1, w - 2, h - 2), pill, (float)Math.Max(1.5f, Ui.Pf(1.6f)));
             }
 
@@ -410,24 +420,45 @@ namespace Ultra.Controls
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
-            float box = Ui.Pf(20);
-            float y = (Height - box) / 2f;
-            var r = new RectangleF(Ui.Pf(2), y, box, box);
+            if (t.Strofy)
+            {
+                // «Строфы»: compact 16px square, 3px radius, ink fill with onInk check mark.
+                float box = Ui.Pf(16);
+                float y = (Height - box) / 2f;
+                var r = new RectangleF(Ui.Pf(2), y, box, box);
+                if (_hover && Enabled) Ui.FillRound(g, t.SurfaceHi, new RectangleF(r.X - Ui.Pf(4), y - Ui.Pf(4), box + Ui.Pf(8), box + Ui.Pf(8)), Ui.Pf(6));
+                if (Checked)
+                {
+                    Ui.FillRound(g, t.Accent, r, Ui.Pf(3));
+                    Ico.Draw(g, Ico.Check, t.OnAccent, r.X + box / 2, r.Y + box / 2 + 0.5f, Ui.Pf(12));
+                }
+                else
+                {
+                    Ui.StrokeRound(g, _hover ? t.Text2 : t.Text3, r, Ui.Pf(3), Math.Max(1f, Ui.Pf(1.2f)));
+                }
+                if (Focused && ShowFocusCues) Ui.StrokeRound(g, t.Text, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(6), 1.5f);
+                if (!string.IsNullOrEmpty(Text))
+                    Ui.DrawText(g, Text, Ui.Font(13f), Enabled ? t.Text : t.Text3, new RectangleF(r.Right + Ui.Pf(10), 0, Width - r.Right - Ui.Pf(10), Height), Ui.SfLeft);
+                return;
+            }
+            float bx = Ui.Pf(20);
+            float by = (Height - bx) / 2f;
+            var rr = new RectangleF(Ui.Pf(2), by, bx, bx);
             if (Checked)
             {
-                Ui.FillRound(g, t.Accent, r, Ui.Pf(6));
-                Ico.Draw(g, Ico.Check, t.OnAccent, r.X + box / 2, r.Y + box / 2 + 0.5f, Ui.Pf(16));
+                Ui.FillRound(g, t.Accent, rr, Ui.Pf(6));
+                Ico.Draw(g, Ico.Check, t.OnAccent, rr.X + bx / 2, rr.Y + bx / 2 + 0.5f, Ui.Pf(16));
             }
             else
             {
-                Ui.FillRound(g, _hover ? t.SurfaceHi : t.Surface, r, Ui.Pf(6));
-                Ui.StrokeRound(g, _hover ? t.BorderStrong : t.Border, r, Ui.Pf(6), 1.5f);
+                Ui.FillRound(g, _hover ? t.SurfaceHi : t.Surface, rr, Ui.Pf(6));
+                Ui.StrokeRound(g, _hover ? t.BorderStrong : t.Border, rr, Ui.Pf(6), 1.5f);
             }
             if (Focused && ShowFocusCues) Ui.StrokeRound(g, t.Accent, new RectangleF(0, 0, Width - 1, Height - 1), Ui.Pf(8), 1.5f);
             if (!string.IsNullOrEmpty(Text))
             {
                 var f = Ui.Font(13.5f);
-                Ui.DrawText(g, Text, f, Enabled ? t.Text : t.Text3, new RectangleF(r.Right + Ui.Pf(10), 0, Width - r.Right - Ui.Pf(10), Height), Ui.SfLeft);
+                Ui.DrawText(g, Text, f, Enabled ? t.Text : t.Text3, new RectangleF(rr.Right + Ui.Pf(10), 0, Width - rr.Right - Ui.Pf(10), Height), Ui.SfLeft);
             }
         }
     }
@@ -497,22 +528,41 @@ namespace Ultra.Controls
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
+            if (Items.Length == 0) { if (t.Strofy) Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(8), 1f); return; }
+            if (t.Strofy)
+            {
+                // «Строфы»: outlined capsule (8px radius), monochrome ink active segment, muted inactive labels.
+                float or = Ui.Pf(8), ir = Ui.Pf(6);
+                Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), or, 1f);
+                float iw = (float)Width / Items.Length;
+                var f = Ui.Font(12.5f);
+                var fb = Ui.Font(12.5f, FontStyle.Bold);
+                for (int i = 0; i < Items.Length; i++)
+                {
+                    var r = new RectangleF(i * iw + Ui.Pf(2), Ui.Pf(2), iw - Ui.Pf(4), Height - Ui.Pf(4));
+                    bool sel = i == SelectedIndex;
+                    if (sel) Ui.FillRound(g, t.Accent, r, ir);
+                    else if (i == _hover && Enabled) Ui.FillRound(g, t.SurfaceHi, r, ir);
+                    g.DrawString(Items[i], sel ? fb : f, Ui.Brush(sel ? t.OnAccent : (_hover == i && Enabled ? t.Text : t.Text3)), r, Ui.SfCenter);
+                }
+                if (Focused && ShowFocusCues) Ui.StrokeRound(g, t.Text, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), or, 1.5f);
+                return;
+            }
             float outer = Height / 2f;
             Ui.FillRound(g, t.Dark ? Color.FromArgb(28, 30, 36) : Color.FromArgb(0xEE, 0xEF, 0xF2), new RectangleF(0, 0, Width, Height), outer);
             Ui.StrokeRound(g, t.Dark ? Color.FromArgb(46, 50, 58) : t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), outer, 1f);
-            if (Items.Length == 0) return;
-            float iw = (float)Width / Items.Length;
+            float iw2 = (float)Width / Items.Length;
             float inner = (Height - Ui.Pf(6)) / 2f;
-            var f = Ui.Font(12.5f, FontStyle.Regular);
-            var fb = Ui.Font(12.5f, FontStyle.Bold);
+            var f2 = Ui.Font(12.5f, FontStyle.Regular);
+            var fb2 = Ui.Font(12.5f, FontStyle.Bold);
             {
                 for (int i = 0; i < Items.Length; i++)
                 {
-                    var r = new RectangleF(i * iw + Ui.Pf(3), Ui.Pf(3), iw - Ui.Pf(6), Height - Ui.Pf(6));
+                    var r = new RectangleF(i * iw2 + Ui.Pf(3), Ui.Pf(3), iw2 - Ui.Pf(6), Height - Ui.Pf(6));
                     bool sel = i == SelectedIndex;
                     if (sel) Ui.FillRound(g, t.Accent, r, inner);
                     else if (i == _hover && Enabled) Ui.FillRound(g, Ui.WithAlpha(t.Text, 16), r, inner);
-                    g.DrawString(Items[i], sel ? fb : f, Ui.Brush(sel ? t.OnAccent : t.Text), r, Ui.SfCenter);
+                    g.DrawString(Items[i], sel ? fb2 : f2, Ui.Brush(sel ? t.OnAccent : t.Text), r, Ui.SfCenter);
                 }
             }
             if (Focused && ShowFocusCues) Ui.StrokeRound(g, t.Accent, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), outer, 1.5f);
@@ -638,7 +688,8 @@ namespace Ultra.Controls
             y = Math.Max(scr.Top + 4, Math.Min(scr.Bottom - h - 4, y));
             var nb = new Rectangle(x, y, w, h);
             if (tip.Bounds != nb) tip.Bounds = nb;
-            using (var p = Ui.Round(new RectangleF(0, 0, tip.Width, tip.Height), tip.Height / 2f)) tip.Region = new Region(p);
+            float regionRad = Theme.Current != null && Theme.Current.Strofy ? Ui.Pf(8) : tip.Height / 2f;
+            using (var p = Ui.Round(new RectangleF(0, 0, tip.Width, tip.Height), regionRad)) tip.Region = new Region(p);
             tip.Invalidate();
             if (!tip.Visible) tip.Show();
             tip.BringToFront();
@@ -653,6 +704,15 @@ namespace Ultra.Controls
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Ui.HighQuality(g);
+            var t = Theme.Current;
+            if (t.Strofy)
+            {
+                // «Строфы»: inverted ink pill with onInk label, 8px corners (like Material tooltip inverseSurface).
+                float rad = Ui.Pf(8);
+                Ui.FillRound(g, t.Text, new RectangleF(0, 0, Width, Height), rad);
+                g.DrawString(TipText, Ui.Font(12f), Ui.Brush(t.OnAccent), new RectangleF(Ui.Pf(9), 0, Width - Ui.Pf(18), Height), Ui.SfCenter);
+                return;
+            }
             Ui.FillRound(g, Color.FromArgb(0xF2, 0x24, 0x27, 0x2F), new RectangleF(0, 0, Width, Height), Height / 2f);
             Ui.StrokeRound(g, Color.FromArgb(0x40, 0x44, 0x4D), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Height / 2f, 1f);
             g.DrawString(TipText, Ui.Font(12f), Ui.Brush(Color.FromArgb(0xF0, 0xF1, 0xF4)), new RectangleF(Ui.Pf(9), 0, Width - Ui.Pf(18), Height), Ui.SfCenter);

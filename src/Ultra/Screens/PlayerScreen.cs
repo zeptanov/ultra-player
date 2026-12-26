@@ -74,15 +74,20 @@ namespace Ultra.Screens
                 coverSize = Math.Min(coverSize, Ui.P(440));
                 if (coverSize < Ui.P(140)) coverSize = Math.Max(Ui.P(100), H - 2 * margin);
                 var coverRect = new RectangleF(margin + (W * 0.44f - coverSize) / 2f, (H - coverSize) / 2f, coverSize, coverSize);
-                DrawCover(g, t, coverRect, Ui.Pf(14), _cover, _title, false);
+                DrawCover(g, t, coverRect, Ui.Pf(t.Strofy ? 10 : 14), _cover, _title, false);
 
                 float tx = Math.Max(coverRect.Right + Ui.P(44), Ui.P(48) + Ui.P(24));
                 float tw = W - tx - margin;
                 float totalH = Ui.P(30) + Ui.P(40) + Ui.P(30) + Ui.P(26) + Ui.P(24);
                 float y = H / 2f - totalH / 2f;
 
-                var fLabel = Ui.Font(11.5f, FontStyle.Bold);
-                    Ui.DrawText(g, "СЕЙЧАС ИГРАЕТ".Replace("СЕЙЧАС ИГРАЕТ", "Сейчас играет"), fLabel, t.Accent, new RectangleF(tx, y, tw, Ui.P(22)), Ui.SfLeft);
+                if (t.Strofy)
+                    Ui.DrawText(g, "СЕЙЧАС ИГРАЕТ", Ui.Mono(10.5f, FontStyle.Bold), t.Text3, new RectangleF(tx, y, tw, Ui.P(22)), Ui.SfLeft);
+                else
+                {
+                    var fLabel = Ui.Font(11.5f, FontStyle.Bold);
+                    Ui.DrawText(g, "Сейчас играет", fLabel, t.Accent, new RectangleF(tx, y, tw, Ui.P(22)), Ui.SfLeft);
+                }
                 y += Ui.P(28);
 
                 var fTitle = Ui.Font(26f, FontStyle.Bold);
@@ -110,8 +115,8 @@ namespace Ultra.Screens
 
                 // Thin accent rule then meta
                 using (var pen = new Pen(Ui.WithAlpha(t.Text3, 90), 1f)) g.DrawLine(pen, tx, y + Ui.P(8), tx + Ui.P(48), y + Ui.P(8));
-                var fMeta = Ui.Font(12f);
-                    Ui.DrawText(g, _formatLine, fMeta, t.Text3, new RectangleF(tx, y + Ui.P(16), tw, Ui.P(20)), Ui.SfLeft);
+                var fMeta = t.Strofy ? Ui.Mono(11f) : Ui.Font(12f);
+                Ui.DrawText(g, _formatLine, fMeta, t.Text3, new RectangleF(tx, y + Ui.P(16), tw, Ui.P(20)), Ui.SfLeft);
             }
             else
             {
@@ -120,7 +125,7 @@ namespace Ultra.Screens
                 coverSize = Math.Min(coverSize, Ui.P(250));
                 if (coverSize < Ui.P(80)) coverSize = Math.Max(Ui.P(64), H - Ui.P(150));
                 var coverRect = new RectangleF((W - coverSize) / 2f, pad, coverSize, coverSize);
-                DrawCover(g, t, coverRect, Ui.Pf(12), _cover, _title, false);
+                DrawCover(g, t, coverRect, Ui.Pf(t.Strofy ? 10 : 12), _cover, _title, false);
                 float y = coverRect.Bottom + Ui.P(18);
                 var fTitle = Ui.Font(19f, FontStyle.Bold);
                     Ui.DrawText(g, _title, fTitle, t.Text, new RectangleF(pad, y, W - 2 * pad, Ui.P(30)), Ui.SfCenter);

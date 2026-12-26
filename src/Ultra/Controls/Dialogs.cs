@@ -92,7 +92,8 @@ namespace Ultra.Controls
             if (Width <= 0 || Height <= 0) return;
             try
             {
-                using (var p = Ui.Round(new RectangleF(0, 0, Width, Height), Ui.Pf(14)))
+                float rad = Ui.Pf(Theme.Current != null && Theme.Current.Strofy ? 10 : 14);
+                using (var p = Ui.Round(new RectangleF(0, 0, Width, Height), rad))
                     Region = new Region(p);
             }
             catch { }
@@ -113,12 +114,13 @@ namespace Ultra.Controls
             var g = e.Graphics;
             Ui.HighQuality(g);
             var t = Theme.Current;
-            Ui.FillRound(g, t.Surface, new RectangleF(0, 0, Width, Height), Ui.Pf(14));
-            using (var pen = new Pen(t.BorderStrong, 1f))
-            using (var p = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(14)))
+            float rad = Ui.Pf(t.Strofy ? 10 : 14);
+            Ui.FillRound(g, t.Surface, new RectangleF(0, 0, Width, Height), rad);
+            using (var pen = new Pen(t.Strofy ? t.Border : t.BorderStrong, 1f))
+            using (var p = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), rad))
                 g.DrawPath(pen, p);
             var f = Ui.Font(15.5f, FontStyle.Bold);
-                Ui.DrawText(g, TitleText, f, t.Text, new RectangleF(Ui.P(24), Ui.P(10), Width - Ui.P(80), Ui.P(36)), Ui.SfLeft);
+            Ui.DrawText(g, TitleText, f, t.Text, new RectangleF(Ui.P(24), Ui.P(10), Width - Ui.P(80), Ui.P(36)), Ui.SfLeft);
             OnPaintBody(g, t);
         }
 
@@ -175,7 +177,7 @@ namespace Ultra.Controls
         public void ApplyTheme()
         {
             var t = Theme.Current;
-            Box.BackColor = t.SurfaceHi;
+            Box.BackColor = t.Strofy ? t.Bg : t.SurfaceHi;
             Box.ForeColor = t.Text;
             Invalidate();
         }
@@ -193,6 +195,13 @@ namespace Ultra.Controls
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
+            if (t.Strofy)
+            {
+                // Minimal outlined field: transparent canvas fill, 1px line border, ink border on focus.
+                Ui.FillRound(g, t.Bg, new RectangleF(0, 0, Width, Height), Ui.Pf(8));
+                Ui.StrokeRound(g, _focus ? t.Text : t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(8), _focus ? Math.Max(1.2f, Ui.Pf(1.2f)) : 1f);
+                return;
+            }
             Ui.FillRound(g, t.SurfaceHi, new RectangleF(0, 0, Width, Height), Ui.Pf(8));
             Ui.StrokeRound(g, _focus ? t.Accent : t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(8), _focus ? 1.8f : 1f);
         }

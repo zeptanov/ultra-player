@@ -125,7 +125,7 @@ namespace Ultra.Controls
             if (AudioStyle)
             {
                 BackColor = t.Surface;
-                Color fg = t.Text;
+                Color fg = t.Strofy ? t.Text2 : t.Text;
                 foreach (var b in new[] { BtnPlay, BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose })
                 {
                     b.ForeColorOverride = b.Primary ? t.OnAccent : fg;
@@ -134,11 +134,12 @@ namespace Ultra.Controls
                 Seek.DarkSurface = false;
                 VolumeSlider.DarkSurface = false;
                 LblCur.ForeColor = t.Text2; LblDur.ForeColor = t.Text2;
-                LblCur.Font = Ui.Font(12f); LblDur.Font = Ui.Font(12f);
+                var tf = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
+                LblCur.Font = tf; LblDur.Font = tf;
             }
             else
             {
-                BackColor = Color.FromArgb(0xF0, 0x10, 0x12, 0x17);
+                BackColor = t.Strofy ? Color.FromArgb(0xF2, 0x0D, 0x0D, 0x0D) : Color.FromArgb(0xF0, 0x10, 0x12, 0x17);
                 foreach (var b in new[] { BtnPlay, BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose })
                 {
                     b.ForeColorOverride = Color.FromArgb(0xE6, 0xEA, 0xF0);
@@ -147,6 +148,8 @@ namespace Ultra.Controls
                 Seek.DarkSurface = true;
                 VolumeSlider.DarkSurface = true;
                 LblCur.ForeColor = Color.FromArgb(0xE8, 0xEA, 0xEE); LblDur.ForeColor = Color.FromArgb(0xE8, 0xEA, 0xEE);
+                var tf2 = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
+                LblCur.Font = tf2; LblDur.Font = tf2;
             }
             UpdateRegion();
             RefreshButtons();
@@ -322,7 +325,7 @@ namespace Ultra.Controls
             if (Compact && !AudioStyle) { Region = null; return; }
             try
             {
-                float rad = Ui.Pf(AudioStyle ? 18 : 20);
+                float rad = Theme.Current != null && Theme.Current.Strofy ? Ui.Pf(10) : Ui.Pf(AudioStyle ? 18 : 20);
                 using (var p = Ui.Round(new RectangleF(0, 0, Width, Height), rad))
                     Region = new Region(p);
             }
@@ -386,6 +389,21 @@ namespace Ultra.Controls
             Ui.HighQuality(g);
             var t = Theme.Current;
             var full = new RectangleF(0, 0, Width, Height);
+            if (t.Strofy)
+            {
+                // «Строфы」: minimal 10px-radius card (audio) or flat dark pill on video (1px hairline).
+                if (AudioStyle)
+                {
+                    Ui.FillRound(g, t.Surface, full, Ui.Pf(10));
+                    Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(10), 1f);
+                }
+                else
+                {
+                    Ui.FillRound(g, Color.FromArgb(0xF2, 0x0D, 0x0D, 0x0D), full, Ui.Pf(10));
+                    Ui.StrokeRound(g, Color.FromArgb(40, 255, 255, 255), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(10), 1f);
+                }
+                return;
+            }
             if (AudioStyle)
             {
                 Ui.FillRound(g, t.Surface, full, Ui.Pf(18));
