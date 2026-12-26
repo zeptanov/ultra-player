@@ -1,0 +1,650 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+namespace Ultra.Core
+{
+    internal sealed class StreamInfo
+    {
+        public string Title;
+        public string Uploader;
+        public double Duration;
+        public string Thumbnail;
+        public string StreamUrl;
+        public string AudioUrl;            // separate audio stream when the site splits video/audio
+        public Dictionary<string, string> AudioHeaders;
+        public string Language;
+        public string Protocol;            // http | m3u8 | m3u8_native
+        public Dictionary<string, string> Headers;
+        public long Filesize;
+        public long FilesizeApprox;
+        public string Resolution;
+        public string Ext;
+        public string Vcodec, Acodec;
+        public string FormatId;
+        public int Height;
+        public bool IsAudioOnly;
+    }
+
+    internal enum YtErrorKind { Cancelled, ToolMissing, Network, Unsupported, GeoBlocked, Private, AgeRestricted, Live, Other }
+
+    internal sealed class YtException : Exception
+    {
+        public YtErrorKind Kind { get; }
+        public string Raw { get; }
+        public YtException(YtErrorKind kind, string message, string raw = null) : base(message) { Kind = kind; Raw = raw; }
+    }
+
+    /// <summary>Manages yt-dlp: resolution of direct streams, version checks, verified updates with rollback,
+    /// and optional FFmpeg installation for merging separate video/audio streams.</summary>
+    internal sealed class YtDlp
+    {
+        public static YtDlp Current { get; private set; }
+
+        private readonly string _root;
+        public string ToolDir { get; }
+        public string ToolPath { get; }
+        public string FfmpegPath { get; private set; }   // may be null
+        private static readonly Regex VersionRe = new Regex(@"^\d{4}\.\d{2}\.\d{2}(\.\d+)?$", RegexOptions.Compiled);
+
+        public YtDlp(string root)
+        {
+            _root = root;
+            ToolDir = Path.Combine(root, "yt-dlp");
+            ToolPath = Path.Combine(ToolDir, "yt-dlp.exe");
+            Directory.CreateDirectory(ToolDir);
+            FfmpegPath = ResolveFfmpeg();
+            Current = this;
+        }
+
+        public static string ExeDir => Path.GetDirectoryName(typeof(YtDlp).Assembly.Location);
+
+        private string ResolveFfmpeg()
+        {
+            string[] candidates =
+            {
+                Path.Combine(ExeDir, "ffmpeg.exe"),
+                Path.Combine(ExeDir, "ffmpeg", "bin", "ffmpeg.exe"),
+                Path.Combine(ToolDir, "ffmpeg", "bin", "ffmpeg.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "ffmpeg", "bin", "ffmpeg.exe"),
+            };
+            foreach (var c in candidates) if (File.Exists(c)) return c;
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (var dir in pathEnv.Split(';'))
+            {
+                try { string f = Path.Combine(dir.Trim(), "ffmpeg.exe"); if (File.Exists(f)) return f; } catch { }
+            }
+            return null;
+        }
+
+        public bool IsAvailable => File.Exists(ToolPath);
+        public bool HasBundled => File.Exists(Path.Combine(ExeDir, "yt-dlp", "yt-dlp.exe")) || File.Exists(Path.Combine(ExeDir, "yt-dlp.exe"));
+
+        /// <summary>Copies a bundled yt-dlp.exe into the managed folder on first run.</summary>
+        public bool EnsureInstalled(bool force = false)
+        {
+            try
+            {
+                string bundled = Path.Combine(ExeDir, "yt-dlp", "yt-dlp.exe");
+                string bundledAlt = Path.Combine(ExeDir, "yt-dlp.exe");
+                string src = File.Exists(bundledAlt) ? bundledAlt : (File.Exists(bundled) ? bundled : null);
+                if (!force && File.Exists(ToolPath)) return true;
+                if (src == null && !File.Exists(ToolPath)) return false;
+                if (src != null && Path.GetFullPath(src) != Path.GetFullPath(ToolPath))
+                {
+                    string tmp = ToolPath + ".new";
+                    File.Copy(src, tmp, true);
+                    if (!VerifyExe(tmp)) { TryDelete(tmp); return File.Exists(ToolPath); }
+                    ReplaceWithBackup(tmp);
+                }
+                return File.Exists(ToolPath);
+            }
+            catch { return File.Exists(ToolPath); }
+        }
+
+        private static bool VerifyExe(string path)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = path, Arguments = "--version", UseShellExecute = false, RedirectStandardOutput = true,
+                    RedirectStandardError = true, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+                };
+                using (var p = Process.Start(psi))
+                {
+                    string ver = p.StandardOutput.ReadToEnd().Trim();
+                    if (!p.WaitForExit(20000)) { try { p.Kill(); } catch { } return false; }
+                    return p.ExitCode == 0 && VersionRe.IsMatch(ver);
+                }
+            }
+            catch { return false; }
+        }
+
+        private void ReplaceWithBackup(string newPath)
+        {
+            string bak = ToolPath + ".bak";
+            if (File.Exists(ToolPath))
+            {
+                TryDelete(bak);
+                File.Move(ToolPath, bak);
+            }
+            try { File.Move(newPath, ToolPath); }
+            catch
+            {
+                if (File.Exists(bak)) TryMove(bak, ToolPath);
+                throw;
+            }
+        }
+
+        private static void TryDelete(string p) { try { if (File.Exists(p)) File.Delete(p); } catch { } }
+        private static void TryMove(string a, string b) { try { if (!File.Exists(b)) File.Move(a, b); } catch { } }
+
+        public bool HasBackup => File.Exists(ToolPath + ".bak");
+        public string BackupVersion => File.Exists(ToolPath + ".bak") ? GetVersion(ToolPath + ".bak") : null;
+
+        public string GetVersion(string path = null)
+        {
+            path = path ?? ToolPath;
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = path, Arguments = "--version", UseShellExecute = false, RedirectStandardOutput = true,
+                    RedirectStandardError = true, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8
+                };
+                using (var p = Process.Start(psi))
+                {
+                    string ver = p.StandardOutput.ReadToEnd().Trim();
+                    p.WaitForExit(15000);
+                    return ver;
+                }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Queries the latest release version from the official GitHub releases page (no API rate limits).</summary>
+        public string GetLatestVersion(out string error)
+        {
+            error = null;
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create("https://github.com/yt-dlp/yt-dlp/releases/latest");
+                req.AllowAutoRedirect = false;
+                req.Timeout = 15000;
+                req.UserAgent = "Ultra/1.0";
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    string loc = resp.Headers["Location"];
+                    if (!string.IsNullOrEmpty(loc))
+                    {
+                        var m = Regex.Match(loc, @"/tag/([^\s/?#]+)");
+                        if (m.Success && VersionRe.IsMatch(m.Groups[1].Value)) return m.Groups[1].Value;
+                    }
+                }
+                error = "Не удалось определить доступную версию.";
+                return null;
+            }
+            catch (Exception ex) { error = "Нет связи с GitHub: " + ex.Message; return null; }
+        }
+
+        /// <summary>Downloads the latest yt-dlp.exe, verifies it launches and reports a version, then swaps it in atomically.
+        /// On failure the working version stays intact.</summary>
+        public bool Update(Action<string> progress, out string newVersion, out string error, CancellationToken ct = default)
+        {
+            newVersion = null; error = null;
+            try
+            {
+                progress?.Invoke("Проверка версии…");
+                string latest = GetLatestVersion(out error);
+                if (latest == null) return false;
+                string current = GetVersion();
+                if (current == latest && !ExistsRecentCorruptionCheck()) { newVersion = latest; return true; }
+
+                progress?.Invoke($"Загрузка {latest}…");
+                string tmp = ToolPath + ".download";
+                TryDelete(tmp);
+                string url = $"https://github.com/yt-dlp/yt-dlp/releases/download/{latest}/yt-dlp.exe";
+                using (var wc = new TimeoutWebClient())
+                {
+                    wc.Headers.Add("User-Agent", "Ultra/1.0");
+                    wc.DownloadFile(url, tmp);
+                }
+                ct.ThrowIfCancellationRequested();
+                progress?.Invoke("Проверка файла…");
+                if (!VerifyExe(tmp))
+                {
+                    TryDelete(tmp);
+                    error = "Загруженный файл повреждён или не запускается. Текущая версия оставлена без изменений.";
+                    return false;
+                }
+                ReplaceWithBackup(tmp);
+                newVersion = GetVersion();
+                if (newVersion == null)
+                {
+                    // rollback
+                    TryDelete(ToolPath);
+                    TryMove(ToolPath + ".bak", ToolPath);
+                    error = "Новая версия не прошла проверку. Восстановлена предыдущая.";
+                    return false;
+                }
+                return true;
+            }
+            catch (OperationCanceledException) { error = "Отменено."; return false; }
+            catch (Exception ex) { error = "Ошибка обновления: " + ex.Message; return false; }
+        }
+
+        private bool ExistsRecentCorruptionCheck() => false;
+
+        public string Rollback(out string error)
+        {
+            error = null;
+            try
+            {
+                string bak = ToolPath + ".bak";
+                if (!File.Exists(bak)) { error = "Предыдущая версия не найдена."; return null; }
+                string tmpOld = ToolPath + ".cur";
+                TryDelete(tmpOld);
+                if (File.Exists(ToolPath)) File.Move(ToolPath, tmpOld);
+                File.Move(bak, ToolPath);
+                if (!VerifyExe(ToolPath))
+                {
+                    TryDelete(ToolPath);
+                    TryMove(tmpOld, ToolPath);
+                    error = "Предыдущая версия не запускается. Изменения отменены.";
+                    return null;
+                }
+                TryDelete(tmpOld);
+                return GetVersion();
+            }
+            catch (Exception ex) { error = ex.Message; return null; }
+        }
+
+        private sealed class TimeoutWebClient : WebClient
+        {
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                var r = base.GetWebRequest(address);
+                if (r != null) r.Timeout = 60000;
+                return r;
+            }
+        }
+
+        /// <summary>Downloads FFmpeg (gyan.dev release-essentials, packaged in libmpv-bundled 7z? no: official zip) into the tool dir.
+        /// Uses the official gyan.dev distribution zip and 7zr is not available, so we rely on a tiny embedded zip extractor.</summary>
+        public bool InstallFfmpeg(int qualityIndex, Action<string> progress, out string error, CancellationToken ct = default)
+        {
+            error = null;
+            try
+            {
+                progress?.Invoke("Загрузка FFmpeg…");
+                string[] urls =
+                {
+                    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+                    "https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip"
+                };
+                string zipPath = Path.Combine(Path.GetTempPath(), "ultra-ffmpeg.zip");
+                Exception last = null;
+                foreach (var url in urls)
+                {
+                    try
+                    {
+                        using (var wc = new TimeoutWebClient()) { wc.DownloadFile(url, zipPath); }
+                        last = null; break;
+                    }
+                    catch (Exception ex) { last = ex; }
+                }
+                if (last != null) { error = "Не удалось загрузить FFmpeg: " + last.Message; return false; }
+                ct.ThrowIfCancellationRequested();
+                progress?.Invoke("Распаковка…");
+                string dest = Path.Combine(ToolDir, "ffmpeg");
+                ZipExtract.ExtractZip(zipPath, dest, entry => entry.EndsWith("ffmpeg.exe", StringComparison.OrdinalIgnoreCase), ct);
+                TryDelete(zipPath);
+                string found = Directory.GetFiles(dest, "ffmpeg.exe", SearchOption.AllDirectories).FirstOrDefault();
+                if (found == null) { error = "В архиве не найден ffmpeg.exe."; return false; }
+                FfmpegPath = found;
+                return true;
+            }
+            catch (OperationCanceledException) { error = "Отменено."; return false; }
+            catch (Exception ex) { error = "Не удалось установить FFmpeg: " + ex.Message; return false; }
+        }
+
+        // ------------------ Extraction ------------------
+
+        public List<string> BuildBaseArgs()
+        {
+            var args = new List<string> { "-J", "--no-playlist", "--no-warnings", "--no-progress", "--skip-download", "--no-call-home", "--no-color", "--geo-bypass" };
+            if (!string.IsNullOrEmpty(FfmpegPath)) args.Add("--ffmpeg-location"); if (!string.IsNullOrEmpty(FfmpegPath)) args.Add(FfmpegPath);
+            return args;
+        }
+
+        public StreamInfo Extract(string url, string quality, string cookiesBrowser, IList<string> extraArgs, CancellationToken ct, Action<string> onProgress)
+        {
+            if (!IsAvailable) throw new YtException(YtErrorKind.ToolMissing, "Компонент yt-dlp не найден.");
+            var args = BuildBaseArgs();
+            args.AddRange(extraArgs ?? new List<string>());
+            if (!string.IsNullOrEmpty(cookiesBrowser)) { args.Add("--cookies-from-browser"); args.Add(cookiesBrowser); }
+            SelectFormat(args, quality);
+            args.Add("--");
+            args.Add(url);
+
+            string stdout, stderr; int exit;
+            RunProcess(ToolPath, args, null, ct, out stdout, out stderr, out exit, onProgress);
+
+            if (ct.IsCancellationRequested) throw new YtException(YtErrorKind.Cancelled, "Отменено.");
+            if (exit != 0 || string.IsNullOrWhiteSpace(stdout))
+                throw Classify(stderr, stdout, exit);
+
+            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            Dictionary<string, object> info;
+            try { info = ser.Deserialize<Dictionary<string, object>>(stdout); }
+            catch (Exception ex) { throw new YtException(YtErrorKind.Other, "Не удалось разобрать ответ сервиса.", stdout + "\n" + stderr + "\n" + ex.Message); }
+            if (info == null) throw new YtException(YtErrorKind.Other, "Пустой ответ сервиса.", stderr);
+
+            if (info.ContainsKey("_type") && info["_type"] as string == "playlist")
+            {
+                var entries = info.TryGetValue("entries", out var ev) ? ev as System.Collections.ArrayList : null;
+                if (entries != null && entries.Count > 0 && entries[0] is Dictionary<string, object> first)
+                {
+                    info = first;
+                    // format data for playlist entries is usually absent → fall back to page URL and resolve again
+                    if (!info.ContainsKey("url")) { info["webpage_url"] = url; }
+                }
+                else throw new YtException(YtErrorKind.Unsupported, "В ссылке нет доступных видео.");
+            }
+            return ParseInfo(info, url);
+        }
+
+        private static void SelectFormat(List<string> args, string quality)
+        {
+            string limit = quality;
+            if (quality == "best" || string.IsNullOrEmpty(quality)) limit = null;
+            string ytdlpQ = quality == "2160" ? "2160" : quality == "1440" ? "1440" : quality == "1080" ? "1080" : quality == "720" ? "720" : quality == "best" ? "best" : null;
+            // Prefer H.264+AAC (plays everywhere with hardware decode) when the height is honoured.
+            if (ytdlpQ == "best" || ytdlpQ == null)
+            {
+                args.Add("-f"); args.Add("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
+            }
+            else
+            {
+                args.Add("-f");
+                args.Add($"bv*[height<={ytdlpQ}][ext=mp4]+ba[ext=m4a]/b[height<={ytdlpQ}][ext=mp4]/bv*[height<={ytdlpQ}]+ba/b[height<={ytdlpQ}]/b");
+                // also select the requested height with SABR-friendly fallback
+                args.Add("-S"); args.Add($"res:{ytdlpQ},ext:mp4:m4a");
+            }
+            args.Add("--no-embed-subs");
+        }
+
+        private static StreamInfo ParseInfo(Dictionary<string, object> info, string originalUrl)
+        {
+            var r = new StreamInfo();
+            r.Title = Str(info, "title") ?? "Онлайн-видео";
+            r.Uploader = Str(info, "uploader") ?? Str(info, "channel") ?? "";
+            if (info.TryGetValue("duration", out var dur) && dur != null) { try { r.Duration = Convert.ToDouble(dur, System.Globalization.CultureInfo.InvariantCulture); } catch { } }
+            r.Thumbnail = Str(info, "thumbnail");
+
+            // Direct stream?
+            string url = Str(info, "url");
+            string proto = Str(info, "protocol") ?? "";
+            bool mergedSkip = false;
+            if (info.TryGetValue("requested_formats", out var rf) && rf is System.Collections.ArrayList rfl)
+            {
+                // Separate video+audio streams. mpv plays them natively via --audio-files-append.
+                var elems = rfl.OfType<Dictionary<string, object>>().ToList();
+                var v = elems.FirstOrDefault(e => !IsNone(Str(e, "vcodec")) && Str(e, "url") != null);
+                var a = elems.FirstOrDefault(e => !IsNone(Str(e, "acodec")) && Str(e, "url") != null);
+                if (v != null && a != null)
+                {
+                    r.StreamUrl = Str(v, "url"); r.Protocol = Str(v, "protocol") ?? ""; r.Headers = ReadHeaders(v) ?? ReadHeaders(a);
+                    r.AudioUrl = Str(a, "url"); r.AudioHeaders = ReadHeaders(a);
+                    r.Ext = Str(v, "ext"); r.Vcodec = Str(v, "vcodec"); r.Acodec = Str(a, "acodec");
+                    r.FormatId = Str(info, "format_id"); r.Height = Int(v, "height");
+                    r.Filesize = Long(v, "filesize") + Long(a, "filesize"); r.FilesizeApprox = Long(v, "filesize_approx") + Long(a, "filesize_approx");
+                    r.Resolution = Str(v, "resolution");
+                    mergedSkip = true;
+                }
+            }
+
+            if (!mergedSkip)
+            {
+                if (string.IsNullOrEmpty(url) && info.TryGetValue("formats", out var fobj) && fobj is System.Collections.ArrayList formats)
+                {
+                    var cands = new List<(Dictionary<string, object> f, StreamInfo info, bool hasV, bool hasA)>();
+                    foreach (var it in formats)
+                    {
+                        if (!(it is Dictionary<string, object> f)) continue;
+                        string fu = Str(f, "url");
+                        if (string.IsNullOrEmpty(fu)) continue;
+                        string vc = Str(f, "vcodec"), ac = Str(f, "acodec");
+                        bool hasV = !string.IsNullOrEmpty(vc) && vc != "none";
+                        bool hasA = !string.IsNullOrEmpty(ac) && ac != "none";
+                        cands.Add((f, MakeCand(f), hasV, hasA));
+                    }
+                    if (cands.Count == 0) throw new YtException(YtErrorKind.Unsupported, "Сервис не предоставил пригодный формат для воспроизведения.");
+                    // 1) progressive (video+audio in one stream), H.264/MP4 preferred
+                    var prog = cands.Where(c => c.hasV && c.hasA).ToList();
+                    var bestProg = prog.OrderByDescending(c => IsAvc(c.info.Vcodec) && (c.info.Ext == "mp4")).ThenByDescending(c => c.info.Height).FirstOrDefault();
+                    if (bestProg.info != null && (bestProg.info.Height >= 720 || !cands.Any(c => c.hasV && !c.hasA)))
+                    {
+                        CopyCand(r, bestProg.info);
+                    }
+                    else
+                    {
+                        // 2) split video + audio (mpv can mux them at playback)
+                        var vOnly = cands.Where(c => c.hasV && !c.hasA).ToList();
+                        var aOnly = cands.Where(c => c.hasA && !c.hasV).ToList();
+                        if (vOnly.Count > 0 && aOnly.Count > 0)
+                        {
+                            int cap = 1080;
+                            var bv = vOnly.OrderByDescending(c => Math.Min(c.info.Height, cap) == cap ? 1 : 0)
+                                          .ThenByDescending(c => IsAvc(c.info.Vcodec) && c.info.Ext == "mp4")
+                                          .ThenByDescending(c => c.info.Height)
+                                          .ThenByDescending(c => c.info.Filesize).First();
+                            var ba = aOnly.OrderByDescending(c => c.info.Language == "rus" && c.info.Height == 0 ? 0 : 0)
+                                          .OrderByDescending(c => IsMp4a(c.info.Acodec) && c.info.Ext == "m4a")
+                                          .ThenByDescending(c => c.info.Filesize).First();
+                            CopyCand(r, bv.info);
+                            r.AudioUrl = ba.info.StreamUrl;
+                            r.AudioHeaders = ba.info.Headers;
+                            r.Acodec = ba.info.Acodec;
+                            r.Filesize = bv.info.Filesize + ba.info.Filesize; r.FilesizeApprox = bv.info.FilesizeApprox + ba.info.FilesizeApprox;
+                        }
+                        else if (bestProg.info != null) CopyCand(r, bestProg.info);
+                        else
+                        {
+                            var any = cands.OrderByDescending(c => c.info.Height).First();
+                            CopyCand(r, any.info);
+                        }
+                    }
+                }
+                else if (!string.IsNullOrEmpty(url))
+                {
+                    r.StreamUrl = url; r.Protocol = proto; r.Headers = ReadHeaders(info); r.Ext = Str(info, "ext");
+                    r.Vcodec = Str(info, "vcodec"); r.Acodec = Str(info, "acodec"); r.Height = Int(info, "height");
+                    r.Filesize = Long(info, "filesize"); r.FilesizeApprox = Long(info, "filesize_approx"); r.Resolution = Str(info, "resolution");
+                }
+                else throw new YtException(YtErrorKind.Unsupported, "Сервис не предоставил ссылку на поток.");
+            }
+
+            r.IsAudioOnly = IsNone(r.Vcodec) && !IsNone(r.Acodec);
+            return r;
+        }
+
+        private static bool IsNone(string codec) => string.IsNullOrEmpty(codec) || codec == "none";
+        private static bool IsAvc(string v) => !string.IsNullOrEmpty(v) && (v.StartsWith("avc1") || v.StartsWith("avc3"));
+        private static bool IsMp4a(string a) => !string.IsNullOrEmpty(a) && (a.StartsWith("mp4a") || a == "aac");
+
+        private static StreamInfo MakeCand(Dictionary<string, object> f) => new StreamInfo
+        {
+            StreamUrl = Str(f, "url"),
+            Protocol = Str(f, "protocol") ?? "",
+            Headers = ReadHeaders(f),
+            Ext = Str(f, "ext"),
+            Vcodec = Str(f, "vcodec"), Acodec = Str(f, "acodec"),
+            FormatId = Str(f, "format_id"),
+            Height = Int(f, "height"),
+            Language = Str(f, "language") ?? "",
+            Filesize = Long(f, "filesize"), FilesizeApprox = Long(f, "filesize_approx"),
+            Resolution = Str(f, "resolution"),
+        };
+
+        private static void CopyCand(StreamInfo r, StreamInfo c)
+        {
+            r.StreamUrl = c.StreamUrl; r.Protocol = c.Protocol; r.Headers = c.Headers; r.Ext = c.Ext;
+            r.Vcodec = c.Vcodec; r.Acodec = c.Acodec; r.FormatId = c.FormatId; r.Height = c.Height;
+            r.Filesize = c.Filesize; r.FilesizeApprox = c.FilesizeApprox; r.Resolution = c.Resolution;
+        }
+
+        private static Dictionary<string, string> ReadHeaders(Dictionary<string, object> d)
+        {
+            if (!d.TryGetValue("http_headers", out var h) || !(h is Dictionary<string, object> hd)) return null;
+            var res = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in hd) res[kv.Key] = Convert.ToString(kv.Value);
+            return res;
+        }
+
+        private static string Str(Dictionary<string, object> d, string k) => d.TryGetValue(k, out var v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : null;
+        private static int Int(Dictionary<string, object> d, string k) { if (d.TryGetValue(k, out var v) && v != null) { try { return Convert.ToInt32(v, System.Globalization.CultureInfo.InvariantCulture); } catch { } } return 0; }
+        private static long Long(Dictionary<string, object> d, string k) { if (d.TryGetValue(k, out var v) && v != null) { try { return Convert.ToInt64(v, System.Globalization.CultureInfo.InvariantCulture); } catch { } } return 0; }
+
+        private static YtException Classify(string stderr, string stdout, int exit)
+        {
+            string e = (stderr ?? "") + "\n" + (stdout ?? "");
+            string oneLine = (stderr ?? "").Split('\n').Where(l => l.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase)).Select(l => l.Substring(6).Trim()).FirstOrDefault()
+                             ?? (stderr ?? "").Trim().Split('\n').LastOrDefault() ?? "Неизвестная ошибка";
+            string low = e.ToLowerInvariant();
+            YtErrorKind kind = YtErrorKind.Other;
+            if (low.Contains("unsupported url")) kind = YtErrorKind.Unsupported;
+            else if (low.Contains("is not a valid url") || low.Contains("no video formats found")) kind = YtErrorKind.Unsupported;
+            else if (low.Contains("geo restrict") || low.Contains("not available in your country") || low.Contains("geo-restricted") || low.Contains("this video is not available in your region")) kind = YtErrorKind.GeoBlocked;
+            else if (low.Contains("private video") || low.Contains("this video is private") || low.Contains("login required") || low.Contains("sign in to confirm")) kind = YtErrorKind.Private;
+            else if (low.Contains("age") && (low.Contains("confirm") || low.Contains("restrict"))) kind = YtErrorKind.AgeRestricted;
+            else if (low.Contains("live event") || low.Contains("starting soon") || low.Contains("premieres in")) kind = YtErrorKind.Live;
+            else if (low.Contains("timed out") || low.Contains("getaddrinfo") || low.Contains("connection") || low.Contains("network") || low.Contains("unable to download webpage") || low.Contains("http error 5") || low.Contains("name or service not known")) kind = YtErrorKind.Network;
+            else if (low.Contains("video unavailable") || low.Contains("has been removed") || low.Contains("is unavailable") || low.Contains("http error 404")) kind = YtErrorKind.Unsupported;
+            return new YtException(kind, oneLine, e);
+        }
+
+        /// <summary>Quotes a single argument using the Windows command-line rules (net48 has no ArgumentList).</summary>
+        public static string QuoteArg(string arg)
+        {
+            if (arg == null) arg = "";
+            if (arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"', '\n', '\v' }) < 0) return arg;
+            var sb = new StringBuilder();
+            sb.Append('"');
+            int bs = 0;
+            foreach (char c in arg)
+            {
+                if (c == '\\') { bs++; continue; }
+                if (c == '"')
+                {
+                    sb.Append('\\', bs * 2 + 1);
+                    sb.Append('"');
+                    bs = 0;
+                    continue;
+                }
+                if (bs > 0) { sb.Append('\\', bs); bs = 0; }
+                sb.Append(c);
+            }
+            if (bs > 0) sb.Append('\\', bs * 2);
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        public static string JoinArgs(IEnumerable<string> args)
+        {
+            var sb = new StringBuilder();
+            foreach (var a in args)
+            {
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(QuoteArg(a));
+            }
+            return sb.ToString();
+        }
+
+        public static void RunProcess(string exe, IEnumerable<string> args, string workDir, CancellationToken ct, out string stdout, out string stderr, out int exit, Action<string> onProgress = null)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+                CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+                WorkingDirectory = workDir ?? ExeDir,
+                Arguments = JoinArgs(args)
+            };
+            var sbOut = new StringBuilder(); var sbErr = new StringBuilder();
+            using (var p = new Process { StartInfo = psi })
+            {
+                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (sbOut) sbOut.AppendLine(e.Data); };
+                p.ErrorDataReceived += (s, e) =>
+                {
+                    if (e.Data == null) return;
+                    lock (sbErr) sbErr.AppendLine(e.Data);
+                    if (onProgress != null && e.Data.StartsWith("[download]", StringComparison.OrdinalIgnoreCase) == false) onProgress(e.Data);
+                };
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                while (!p.WaitForExit(150))
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        try { p.Kill(); } catch { }
+                        break;
+                    }
+                }
+                try { p.WaitForExit(); } catch { }
+                exit = ct.IsCancellationRequested ? -1 : p.ExitCode;
+            }
+            lock (sbOut) stdout = sbOut.ToString();
+            lock (sbErr) stderr = sbErr.ToString();
+        }
+
+        /// <summary>Downloads the resolved stream to the user's save folder (progress reported from yt-dlp stderr).</summary>
+        public bool Download(string url, string quality, string cookiesBrowser, string outDir, string filenameTemplate, CancellationToken ct, Action<string> onProgress, out string error, out string outFile)
+        {
+            error = null; outFile = null;
+            Directory.CreateDirectory(outDir);
+            var args = new List<string>
+            {
+                "--newline", "--no-color", "--no-playlist", "--no-call-home", "--progress", "--no-simulate", "--print", "after_move:filepath",
+                "-P", outDir, "-o", filenameTemplate
+            };
+            if (!string.IsNullOrEmpty(FfmpegPath)) { args.Add("--ffmpeg-location"); args.Add(FfmpegPath); }
+            if (!string.IsNullOrEmpty(cookiesBrowser)) { args.Add("--cookies-from-browser"); args.Add(cookiesBrowser); }
+            string q = quality == "best" || quality == "auto" ? "best" : quality;
+            if (q == "best") { args.Add("-f"); args.Add("bv*+ba/b"); }
+            else { args.Add("-f"); args.Add($"bv*[height<={q}]+ba/b[height<={q}]/b"); args.Add("-S"); args.Add($"res:{q}"); }
+            args.Add("--");
+            args.Add(url);
+            string stdout, stderr; int exit;
+            string lastLine = "";
+            RunProcess(ToolPath, args, null, ct, out stdout, out stderr, out exit, line =>
+            {
+                // progress lines: [download]  12.3% of  ...
+                if (line.StartsWith("[download]", StringComparison.OrdinalIgnoreCase))
+                {
+                    var m = Regex.Match(line, @"(\d+(?:\.\d+)?)%");
+                    if (m.Success) onProgress?.Invoke("Загрузка " + m.Groups[1].Value + "%");
+                }
+                else if (line.StartsWith("[Merger]", StringComparison.OrdinalIgnoreCase) || line.StartsWith("[VideoRemuxer]", StringComparison.OrdinalIgnoreCase))
+                {
+                    onProgress?.Invoke("Склейка…");
+                }
+                else if (!line.StartsWith("[", StringComparison.OrdinalIgnoreCase)) lastLine = line;
+            });
+            if (ct.IsCancellationRequested) { error = "Отменено."; return false; }
+            if (exit != 0) { var ex = Classify(stderr, stdout, exit); error = ex.Message; return false; }
+            string path = stdout.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).LastOrDefault();
+            if (path != null && File.Exists(path)) outFile = path;
+            return true;
+        }
+    }
+}

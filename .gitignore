@@ -1,0 +1,52 @@
+# --- .NET / MSBuild ---
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+.idea/
+*.DotSettings.user
+project.lock.json
+*.log
+publish/
+
+# --- Build output / distributables (heavy binaries, not source) ---
+# libmpv is ~116 MB and yt-dlp ~23 MB: fetched by tools/fetch-deps.ps1, not tracked.
+native/*.dll
+dist/
+!dist/.gitkeep
+*.exe
+*.dll
+*.pdb
+*.mdb
+*.msi
+*.msix
+*.nupkg
+*.snupkg
+*.zip
+*.7z
+*.rar
+
+# --- OS / editor junk ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+
+# --- App runtime data / local secrets ---
+%APPDATA%/Ultra/
+*.tmp
+*.bak
+crash.log
+perf.log
+ultra-perf.log
+
+# Keep the generated icon and wizard bitmaps (small, part of the UI assets)
+!assets/*.ico
+!assets/*.bmp
+!assets/*.otf
+!assets/*.ttf

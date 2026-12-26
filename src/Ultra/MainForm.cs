@@ -1,0 +1,607 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Ultra.Core;
+using Ultra.Native;
+using Ultra.Screens;
+using Ultra.UI;
+
+namespace Ultra.Controls
+{
+    internal sealed partial class MainForm : Form
+    {
+        public int RepeatMode => _repeatMode;
+        public bool Shuffle => _shuffle;
+        private const int WM_DROPFILES = 0x0233;
+
+        // controls
+        private TopBar _topBar;
+        private HomeScreen _home;
+        private AudioScreen _audio;
+        private StatusScreen _status;
+        private VideoSurface _video;
+        private ControlBar _videoBar;
+        private ControlBar _audioBar;
+        private QueuePanel _queuePanel;
+        private SettingsPanel _settingsPanel;
+        private CompactForm _compact;
+        private UrlDialog _urlDialog;
+
+        // timers
+        private readonly System.Windows.Forms.Timer _uiTimer = new System.Windows.Forms.Timer { Interval = 80 };
+        private readonly System.Windows.Forms.Timer _overlayTimer = new System.Windows.Forms.Timer { Interval = 70 };
+        private System.Windows.Forms.Timer _saveTimer;
+
+        // window state
+        private bool _fullscreen;
+        private bool _compactMode;
+        private Rectangle _preFsBounds;
+        private FormWindowState _preFsState;
+        private Rectangle _preCompactBounds;
+        private FormWindowState _preCompactState;
+        private bool _kbMode;
+        private bool _ready;
+        private bool _fatal;
+        private bool _exiting;
+        private bool _addedFilter;
+
+        // stage
+        private bool _showHome = true;
+        private bool _audioMode;
+        private bool _statusVisible;
+        private bool _playlistVisible;
+        private bool _settingsVisible;
+
+        // overlay
+        private bool _overlayVisible = true;
+        private bool _overlayHover;
+        private bool _cursorHidden;
+        private DateTime _overlayDeadline = DateTime.Now.AddSeconds(2.5);
+        private DateTime _cursorDeadline = DateTime.Now.AddSeconds(3);
+
+        // transport cache for UI refresh
+        private bool _lastPaused = true, _lastEnded, _lastMuted;
+        private double _lastSpeed = -1, _lastVol = -1;
+        private int _lastSubsState = -1;
+
+        // startup
+        private string _startupTarget;
+        private bool _startupCompact;
+
+        // public state
+        public Player Player { get; private set; }
+        public YtDlp Yt { get; private set; }
+        public Settings S => Settings.Current;
+        public bool IsFullscreen => _fullscreen;
+        public bool IsCompactMode => _compactMode;
+        public bool PlaylistVisible => _playlistVisible;
+        public bool SettingsVisible => _settingsVisible;
+        public bool AnimationsEnabled => !S.LiteMode;
+        public bool PlayerPaused => Player == null || Player.Paused;
+        public int PlaylistCount => _queue.Count;
+        public bool CanNext => _queue.Count > 1 && _queueIndex >= 0 && (_queueIndex < _queue.Count - 1 || _repeatMode == 1);
+        public bool CanPrev => _queue.Count > 1 && _queueIndex >= 0 && (_queueIndex > 0 || _repeatMode == 1);
+        public bool CurrentIsOnline => _current != null && _current.IsOnline;
+        public bool HasSubtitleTracks => Player != null && Player.SubTrackCount > 0;
+        public bool SubtitlesOn => Player != null && Player.SubTrackCount > 0 && Player.SubsVisible && Player.CurrentSubId >= 0;
+        public string LastError => _lastError;
+        public RecentEntry[] RecentEntries => _recentCache;
+        public string CompactTitle => _compactTitle;
+        public string CompactArtist => _compactArtist;
+        public Bitmap AudioCoverBitmap => _audioCover;
+
+        public double BufferedPercent
+        {
+            get
+            {
+                var p = Player;
+                if (p == null || p.Duration <= 0) return 0;
+                return Math.Min(100, Math.Max(0, (p.Time + Math.Max(0, p.DemuxCacheSec)) / p.Duration * 100));
+            }
+        }
+        public string WindowTitleText => _current == null ? "" : (_current.Title ?? Path.GetFileNameWithoutExtension(_current.Source));
+        public string DurationTooltip
+        {
+            get
+            {
+                var p = Player;
+                if (p == null || p.Duration <= 0) return "Длительность неизвестна";
+                return "Длительность: " + Fmt.Time(p.Duration);
+            }
+        }
+
+        public MainForm(string[] args)
+        {
+            Perf.Mark("MainForm ctor start");
+            var sm = S;
+            Text = "Ultra";
+            Icon = LoadIcon();
+            AutoScaleMode = AutoScaleMode.None;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+            BackColor = Theme.Current.Bg;
+            AllowDrop = true;
+            KeyPreview = true;
+            MinimumSize = new Size(Ui.P(780), Ui.P(500));
+            StartPosition = FormStartPosition.Manual;
+            FormBorderStyle = FormBorderStyle.Sizable;
+
+            // startup target
+            if (args != null)
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    string a = args[i];
+                    if (string.IsNullOrEmpty(a)) continue;
+                    if (a == "--compact") { _startupCompact = true; continue; }
+                    if (a == "--perf") { Perf.Enabled = true; continue; }
+                    if (_startupTarget == null) _startupTarget = a;
+                }
+            }
+
+            Yt = new YtDlp(sm.DataDir);
+
+            _topBar = new TopBar(this) { Height = Ui.TitleH };
+            _home = new HomeScreen(this);
+            _audio = new AudioScreen(this);
+            _status = new StatusScreen(this);
+            _video = new VideoSurface(this);
+            _videoBar = new ControlBar(this) { AudioStyle = false, ShowShot = true, ShowDownload = true };
+            _audioBar = new ControlBar(this) { AudioStyle = true, ShowShot = false, ShowDownload = false };
+            _queuePanel = new QueuePanel(this) { Visible = false };
+            _settingsPanel = new SettingsPanel(this) { Visible = false };
+            _compact = new CompactForm(this);
+
+            Controls.Add(_video);
+            Controls.Add(_home);
+            Controls.Add(_audio);
+            Controls.Add(_status);
+            Controls.Add(_videoBar);
+            Controls.Add(_audioBar);
+            Controls.Add(_queuePanel);
+            Controls.Add(_settingsPanel);
+            Controls.Add(_topBar);
+
+            WireEvents();
+            RestoreWindowPlacement();
+            _showHome = true;
+            RefreshRecents();
+            ApplyAppearance();
+            LayoutChildren();
+
+            _uiTimer.Tick += (s, e) => UiTimerTick();
+            _overlayTimer.Tick += (s, e) => OverlayTimerTick();
+            _saveTimer = new System.Windows.Forms.Timer { Interval = 600 };
+            _saveTimer.Tick += (s, e) => { _saveTimer.Stop(); if (!_exiting) S.Save(); };
+            _uiTimer.Start();
+            _overlayTimer.Start();
+            Perf.Mark("MainForm ctor done");
+        }
+
+        private static Icon LoadIcon()
+        {
+            try
+            {
+                using (var s = typeof(MainForm).Assembly.GetManifestResourceStream("Ultra.ultra.ico"))
+                    if (s != null) return new Icon(s);
+            }
+            catch { }
+            return null;
+        }
+
+        private void WireEvents()
+        {
+            _home.RecentClicked += e => ActOpenRecent(e);
+            _home.DragEnter += AnyDragEnter; _home.DragLeave += AnyDragLeave; _home.DragDrop += AnyDragDrop;
+            _audio.DragEnter += AnyDragEnter; _audio.DragOver += AnyDragOver; _audio.DragLeave += AnyDragLeave; _audio.DragDrop += AnyDragDrop;
+            _topBar.DragEnter += AnyDragEnter; _topBar.DragOver += AnyDragOver; _topBar.DragLeave += AnyDragLeave; _topBar.DragDrop += AnyDragDrop;
+            _queuePanel.DragEnter += AnyDragEnter; _videoBar.DragEnter += AnyDragEnter; _videoBar.DragDrop += AnyDragDrop;
+            _video.AllowDrop = true;
+            _video.DragEnter += AnyDragEnter; _video.DragOver += AnyDragOver; _video.DragLeave += AnyDragLeave; _video.DragDrop += AnyDragDrop;
+            this.AllowDrop = true;
+            this.DragEnter += AnyDragEnter; this.DragOver += AnyDragOver; this.DragLeave += AnyDragLeave; this.DragDrop += AnyDragDrop;
+            _audioBar.DragEnter += AnyDragEnter; _audioBar.DragDrop += AnyDragDrop;
+        }
+
+        // ================= Appearance =================
+        public void ApplyAppearance()
+        {
+            var t = Theme.Current;
+            BackColor = t.Bg;
+            _home.ApplyTheme(); _audio.ApplyTheme(); _status.ApplyTheme();
+            _video.BackColor = t.VideoBg;
+            _videoBar.ApplyStyle(); _audioBar.ApplyStyle();
+            _queuePanel.ApplyStyle();
+            _settingsPanel.BackColor = t.Surface;
+            if (_settingsPanel.Visible) _settingsPanel.Rebuild();
+            _topBar.Invalidate();
+            _compact?.Invalidate();
+            Invalidate(true);
+        }
+
+        public void OnSettingsChanged()
+        {
+            Theme.Apply(S);
+            if (_ready)
+            {
+                Player.SetHwdec(S.Hwdec);
+                Player.SetSubSize(S.SubSize);
+                Player.SetSubBg(S.SubBg);
+                Player.SetAutoSubs(S.AutoSubs);
+            }
+            ApplyAppearance();
+            if (_current != null && _audioMode && !_current.IsOnline)
+            {
+                if (S.LiteMode) { _audioMeta = null; SetCover(null); ApplyAudioInfo(_current); }
+                else if (_audioMeta == null) StartMetadataLoad(_current);
+            }
+            LayoutChildren();
+            S.Save();
+            Invalidate(true);
+        }
+
+        public void OnHistoryCleared()
+        {
+            RefreshRecents();
+        }
+
+        public void OnYtDlpChanged() { }
+
+        private void RestoreWindowPlacement()
+        {
+            // Force handle creation first: with FormBorderStyle.Sizable WinForms otherwise expands
+            // Bounds by the (invisible) frame when set before the handle exists.
+            if (!IsHandleCreated) { var force = Handle; }
+            var s = S;
+            int w = Math.Max(MinimumSize.Width, s.WinW > 0 ? s.WinW : Ui.P(1280));
+            int h = Math.Max(MinimumSize.Height, s.WinH > 0 ? s.WinH : Ui.P(760));
+            var scr = Screen.PrimaryScreen.WorkingArea;
+            int x = s.WinX, y = s.WinY;
+            if (x == int.MinValue || y < scr.Top - 40 || x > scr.Right - Ui.P(200) || y > scr.Bottom - Ui.P(120))
+            {
+                x = scr.Left + (scr.Width - w) / 2; y = scr.Top + (scr.Height - h) / 2;
+            }
+            Bounds = new Rectangle(x, y, w, h);
+            if (s.WinMaximized) WindowState = FormWindowState.Maximized;
+        }
+
+        private void SaveWindowPlacement()
+        {
+            if (_fullscreen) return;
+            var s = S;
+            s.WinMaximized = WindowState == FormWindowState.Maximized;
+            var rb = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            if (WindowState == FormWindowState.Normal || WindowState == FormWindowState.Maximized)
+            {
+                s.WinX = rb.X; s.WinY = rb.Y; s.WinW = rb.Width; s.WinH = rb.Height;
+            }
+        }
+
+        public void ToggleMaximize()
+        {
+            WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+        }
+
+        // ================= Layout =================
+        private bool VideoStageVisible => !_compactMode && !_statusVisible && _current != null && !_showHome && !_audioMode;
+        private bool AudioStageVisible => !_compactMode && !_statusVisible && _current != null && !_showHome && _audioMode;
+        private bool HomeStageVisible => !_compactMode && !_statusVisible && (_current == null || _showHome);
+
+        private void LayoutChildren()
+        {
+            if (!IsHandleCreated) return;
+            int W = ClientSize.Width, H = ClientSize.Height;
+            if (W <= 0 || H <= 0) return;
+            // NB: Control.Visible returns false until the form itself is shown, so track intended visibility locally.
+            bool topVisible = !_fullscreen && !_compactMode;
+            _topBar.Visible = topVisible;
+            int topH = topVisible ? _topBar.Height : 0;
+            if (topVisible) _topBar.SetBounds(0, 0, W, _topBar.Height);
+
+            if (_compactMode)
+            {
+                _home.Visible = _audio.Visible = _video.Visible = _status.Visible = _videoBar.Visible = _audioBar.Visible = _queuePanel.Visible = _settingsPanel.Visible = false;
+                return;
+            }
+
+            int settingsW = 0, queueW = 0;
+            if (_settingsVisible) settingsW = Math.Min(Ui.P(400), Math.Max(Ui.P(300), W * 38 / 100));
+            if (_playlistVisible) queueW = Math.Min(Ui.P(340), Math.Max(Ui.P(270), W * 30 / 100));
+            if (settingsW + queueW > 0 && settingsW + queueW > W - Ui.P(280))
+            {
+                int avail = Math.Max(0, W - settingsW - Ui.P(280));
+                queueW = Math.Min(queueW, avail);
+                if (queueW < Ui.P(220)) queueW = 0;
+            }
+            int contentW = Math.Max(Ui.P(120), W - settingsW - queueW);
+            var content = new Rectangle(0, topH, contentW, Math.Max(Ui.P(100), H - topH));
+
+            bool settingsVis = _settingsVisible && settingsW > 0;
+            bool queueVis = _playlistVisible && queueW > 0;
+            _settingsPanel.Visible = settingsVis;
+            if (settingsVis) _settingsPanel.SetBounds(W - settingsW, topH, settingsW, H - topH);
+            _queuePanel.Visible = queueVis;
+            if (queueVis) _queuePanel.SetBounds(contentW, topH, queueW, H - topH);
+
+            bool showStatus = _statusVisible && _status.Current != StatusScreen.Kind.None;
+            bool audioStage = !showStatus && AudioStageVisible;
+            bool videoStage = !showStatus && VideoStageVisible;
+            bool homeStage = !showStatus && HomeStageVisible;
+
+            _status.Visible = showStatus;
+            if (showStatus) { _status.Bounds = content; _status.BringToFront(); }
+
+            _home.Visible = homeStage;
+            if (homeStage) { _home.Bounds = content; _home.LayoutAll(); _home.UpdateLayout(); _home.BringToFront(); }
+            _audio.Visible = audioStage;
+            _audioBar.Visible = audioStage;
+            _video.Visible = videoStage;
+            if (audioStage)
+            {
+                int barH = Ui.P(112);
+                _audio.SetBounds(content.X, content.Y, content.Width, Math.Max(Ui.P(60), content.Height - barH));
+                _audioBar.SetBounds(content.X, content.Bottom - barH, content.Width, barH);
+                _audioBar.BringToFront();
+                _audio.BringToFront();
+            }
+            if (videoStage)
+            {
+                _video.Bounds = content;
+                _video.SendToBack();
+                int bw = Math.Min(Math.Max(Ui.P(200), content.Width - Ui.P(20)), Ui.P(1100));
+                _videoBar.SetBounds(content.X + (content.Width - bw) / 2, content.Bottom - Ui.P(74), bw, Ui.P(66));
+                _videoBar.Visible = _overlayVisible;
+                if (_overlayVisible) _videoBar.BringToFront();
+            }
+            else _videoBar.Visible = false;
+            if (topVisible) _topBar.BringToFront();
+            if (queueVis) _queuePanel.BringToFront();
+            if (settingsVis) _settingsPanel.BringToFront();
+            _audioBar.LayoutControls();
+            _videoBar.LayoutControls();
+        }
+
+        // ================= Overlay & cursor =================
+        public void NotifyActivity()
+        {
+            if (VideoStageVisible) ShowOverlay();
+        }
+
+        public void NotifyOverlayHover(bool over)
+        {
+            _overlayHover = over;
+            if (over) ShowOverlay();
+        }
+
+        public void ShowOverlay()
+        {
+            if (!VideoStageVisible) return;
+            _overlayVisible = true;
+            _overlayDeadline = DateTime.Now.AddSeconds(2.6);
+            _cursorDeadline = DateTime.Now.AddSeconds(3.0);
+            if (_cursorHidden) { _cursorHidden = false; _video.HideCursor = false; }
+            if (!_videoBar.Visible)
+            {
+                _videoBar.Visible = true;
+                _videoBar.BringToFront();
+                _videoBar.RefreshButtons();
+            }
+        }
+
+        private void HideOverlay()
+        {
+            _overlayVisible = false;
+            if (!_compactMode) _videoBar.Visible = false;
+            _cursorHidden = false;
+            _video.HideCursor = false;
+        }
+
+        private void OverlayTimerTick()
+        {
+            if (!_ready || _compactMode) return;
+            if (!VideoStageVisible)
+            {
+                _overlayHover = false;
+                return;
+            }
+            var p = Player;
+            bool stay = _overlayHover || p == null || p.Paused || p.Ended || p.Buffering || p.Seeking
+                        || _videoBar.Seek.Dragging || _videoBar.VolumeSlider.Dragging
+                        || Control.MouseButtons != MouseButtons.None;
+            if (_overlayVisible)
+            {
+                if (stay) { _overlayDeadline = DateTime.Now.AddSeconds(1.6); return; }
+                if (DateTime.Now >= _overlayDeadline)
+                {
+                    _overlayVisible = false;
+                    _videoBar.Visible = false;
+                    _cursorDeadline = DateTime.Now.AddSeconds(0.6);
+                }
+            }
+            else
+            {
+                if (DateTime.Now >= _cursorDeadline && !_cursorHidden && !_fullscreen) { _cursorHidden = true; _video.HideCursor = true; }
+                else if (DateTime.Now >= _cursorDeadline && _fullscreen && !_cursorHidden) { _cursorHidden = true; _video.HideCursor = true; }
+            }
+        }
+
+        private void UiTimerTick()
+        {
+            if (_exiting) return;
+            var p = Player;
+            if (_ready && p != null && _current != null && !_showHome)
+            {
+                var bar = _audioMode ? _audioBar : _videoBar;
+                if (bar.Visible) bar.SetTime(p.Time, p.Duration);
+                int subsState = (SubtitlesOn ? 1 : 0) + (Player.SubTrackCount > 0 ? 2 : 0);
+                bool changed = _lastPaused != p.Paused || _lastEnded != p.Ended || _lastMuted != p.Muted
+                               || Math.Abs(_lastSpeed - p.Speed) > 0.001 || Math.Abs(_lastVol - p.Volume) > 0.05 || _lastSubsState != subsState;
+                if (changed)
+                {
+                    _lastPaused = p.Paused; _lastEnded = p.Ended; _lastMuted = p.Muted; _lastSpeed = p.Speed; _lastVol = p.Volume; _lastSubsState = subsState;
+                    _videoBar.RefreshButtons();
+                    _audioBar.RefreshButtons();
+                }
+            }
+            if (_compactMode && _compact != null && _compact.Visible) _compact.Invalidate();
+        }
+
+        // ================= Window chrome =================
+        public void BeginWindowDrag()
+        {
+            ReleaseCapture();
+            SendMessage(Handle, 0x00A1 /*WM_NCLBUTTONDOWN*/, (IntPtr)2 /*HTCAPTION*/, IntPtr.Zero);
+        }
+
+        /// <summary>Returns resize hit-test code when the cursor is on the window frame (called by child controls).</summary>
+        public bool ChromeHitTest(IntPtr childHwnd, IntPtr lParam, ref Message m)
+        {
+            if (_fullscreen || _compactMode || WindowState != FormWindowState.Normal) return false;
+            int sx = unchecked((short)(long)lParam);
+            int sy = unchecked((short)((long)lParam >> 16));
+            var pt = PointToClient(new Point(sx, sy));
+            if (pt.X < -Ui.P(24) || pt.Y < -Ui.P(24) || pt.X > ClientSize.Width + Ui.P(24) || pt.Y > ClientSize.Height + Ui.P(24)) return false;
+            int b = Ui.P(6);
+            bool l = pt.X < b, r = pt.X > ClientSize.Width - b, t = pt.Y < b, bo = pt.Y > ClientSize.Height - b;
+            int code = 0;
+            if (l && t) code = 13; else if (r && t) code = 14; else if (l && bo) code = 16; else if (r && bo) code = 17;
+            else if (l) code = 10; else if (r) code = 11; else if (t) code = 12; else if (bo) code = 15;
+            if (code != 0) { m.Result = (IntPtr)code; return true; }
+            return false;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0083 /*WM_NCCALCSIZE*/ && m.WParam != IntPtr.Zero && !_compactMode)
+            {
+                // Custom chrome: the whole window is client area. When maximized, shrink to the monitor work area.
+                if (WindowState == FormWindowState.Maximized)
+                {
+                    var rc = Marshal.PtrToStructure<RECT>(m.LParam);
+                    var mon = MonitorFromWindow(Handle, 2);
+                    var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+                    if (GetMonitorInfo(mon, ref mi))
+                    {
+                        rc.Left = mi.rcWork.Left; rc.Top = mi.rcWork.Top; rc.Right = mi.rcWork.Right; rc.Bottom = mi.rcWork.Bottom;
+                        Marshal.StructureToPtr(rc, m.LParam, false);
+                    }
+                }
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            if (m.Msg == 0x0084 /*WM_NCHITTEST*/ && !_compactMode && !_fullscreen)
+            {
+                if (ChromeHitTest(Handle, m.LParam, ref m)) return;
+                m.Result = (IntPtr)1;
+                return;
+            }
+            if (m.Msg == 0x0083 && _compactMode) { m.Result = IntPtr.Zero; return; }
+            if (m.Msg == 0x0086 /*WM_NCACTIVATE*/ && !_compactMode) { m.Result = (IntPtr)1; return; }
+            if (m.Msg == WM_DROPFILES && m.WParam != IntPtr.Zero)
+            {
+                HandleDropFiles(m.WParam);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        // struct copies to avoid ambiguity
+        [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public int dwFlags; }
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
+        [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                float dpi = GetDpiForWindow(Handle);
+                Ui.SetDpi(dpi > 0 ? dpi / 96f : 1f);
+                int pref = 2;
+                DwmSetWindowAttribute(Handle, 33, ref pref, 4);
+            }
+            catch { }
+            _video.CreateControl();
+            if (!_addedFilter) { Application.AddMessageFilter(new MouseKbFilter(this)); _addedFilter = true; }
+            Perf.Mark("handle created");
+        }
+
+        [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        private sealed class MouseKbFilter : IMessageFilter
+        {
+            private readonly MainForm _f;
+            public MouseKbFilter(MainForm f) { _f = f; }
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (m.Msg == 0x0200 || m.Msg == 0x0201 || m.Msg == 0x0203 || m.Msg == 0x0204 || m.Msg == 0x020A)
+                {
+                    if (_f._kbMode) _f._kbMode = false;
+                }
+                return false;
+            }
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            Ui.SetDpi(e.DeviceDpiNew / 96f);
+            ApplyAppearance();
+            LayoutChildren();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            _shownAt = DateTime.Now;
+            Perf.Mark("window shown");
+            LayoutChildren();
+            BeginInvoke((Action)(() =>
+            {
+                Perf.Mark("message loop idle after show");
+                InitPlayer();
+                ProcessStartupTarget();
+            }));
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (Perf.Enabled) Perf.Mark($"form resize client={ClientSize.Width}x{ClientSize.Height} bounds={Bounds.Width}x{Bounds.Height} state={WindowState}");
+            if (IsHandleCreated) LayoutChildren();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!_exiting && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                _exiting = true;
+                try { if (_compactVisible) _compact.HideCompact(); } catch { }
+                try { SaveCurrentPosition(true); } catch { }
+                try { SaveWindowPlacement(); } catch { }
+                try { S.Save(); Store.SavePositions(); } catch { }
+                try { CancelResolveInternal(); } catch { }
+                try { _downloadCts?.Cancel(); } catch { }
+                try { _uiTimer.Stop(); _overlayTimer.Stop(); _saveTimer.Stop(); } catch { }
+                try { Player?.Dispose(); } catch { }
+                try { _compact?.Dispose(); } catch { }
+                BeginInvoke((Action)(() => Application.Exit()));
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+    }
+}

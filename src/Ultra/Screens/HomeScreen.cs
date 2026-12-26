@@ -1,0 +1,324 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using Ultra.Controls;
+using Ultra.Core;
+using Ultra.UI;
+
+namespace Ultra.Screens
+{
+    /// <summary>Empty state: primary actions, recent items and no marketing filler.</summary>
+    internal sealed class HomeScreen : Control
+    {
+        private readonly MainForm _main;
+        public readonly ButtonEx BtnOpen, BtnFolder, BtnUrl;
+        public readonly LinkEx BtnRecentHeader;
+        private RectangleF _recentsArea;
+        private int _recentHover = -1;
+        private int _recentCount;
+        public bool DropHighlight;
+        public RecentEntry[] RecentItems;
+        public event Action<RecentEntry> RecentClicked;
+        private readonly IconButton[] _recentRemove;
+        private const int MaxRecent = 6;
+
+        public HomeScreen(MainForm main)
+        {
+            _main = main;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Current?.Bg ?? Color.FromArgb(0x11, 0x12, 0x15);
+            BtnOpen = new ButtonEx { Text = "Открыть файл", Glyph = Ico.FolderOpen, Primary = true, AutoSizeButton = true };
+            BtnFolder = new ButtonEx { Text = "Открыть папку", Glyph = Ico.Folder };
+            BtnUrl = new ButtonEx { Text = "Открыть ссылку", Glyph = Ico.Link };
+            BtnOpen.Click += (s, e) => _main.ActOpenFiles();
+            BtnFolder.Click += (s, e) => _main.ActOpenFolder();
+            BtnUrl.Click += (s, e) => _main.ActOpenUrlDialog();
+            Controls.Add(BtnOpen); Controls.Add(BtnFolder); Controls.Add(BtnUrl);
+            _recentRemove = new IconButton[MaxRecent];
+            for (int i = 0; i < MaxRecent; i++)
+            {
+                var rm = new IconButton { Glyph = Ico.Close, GlyphSize = 16f, Tooltip = "Убрать из недавнего", Visible = false, TabStop = false };
+                int idx = i;
+                rm.Click += (s, e) => { if (RecentItems != null && idx < RecentItems.Length) _main.ActRemoveRecent(RecentItems[idx]); };
+                Controls.Add(rm);
+                _recentRemove[i] = rm;
+            }
+            BtnRecentHeader = new LinkEx { Text = "Очистить" };
+            BtnRecentHeader.Click += (s, e) => _main.ActClearRecent();
+            Controls.Add(BtnRecentHeader);
+        }
+
+        public void ApplyTheme()
+        {
+            BackColor = Theme.Current.Bg;
+            Invalidate();
+        }
+
+        public void SetRecents(RecentEntry[] items)
+        {
+            RecentItems = items;
+            _recentCount = items != null ? Math.Min(MaxRecent, items.Length) : 0;
+            LayoutAll();
+            Invalidate();
+        }
+
+        protected override void OnResize(EventArgs e) { base.OnResize(e); LayoutAll(); }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x84 && _main != null && _main.ChromeHitTest(m.HWnd, m.LParam, ref m)) return;
+            base.WndProc(ref m);
+        }
+
+        private int ContentWidth => Math.Min(Width - Ui.P(48), Ui.P(720));
+        private int ContentX => Math.Max(Ui.P(24), (Width - ContentWidth) / 2);
+
+        private int _buttonsTop = Ui.P(64);
+        private int _buttonsBottom;
+
+        private int RecentsHeight => _recentCount <= 0 ? 0 : Ui.P(28) + Ui.P(24) + _recentCount * Ui.P(40);
+        private int BlockHeight => Ui.P(40) + (RecentsHeight > 0 ? Ui.P(22) + RecentsHeight : Ui.P(8));
+
+        public void LayoutAll()
+        {
+            if (Width <= 0 || Height <= 0) return;
+            int cw = ContentWidth, cx = ContentX;
+            int btnH = Ui.P(40);
+            int totalW = Ui.P(168) + Ui.P(8) + Ui.P(168) + Ui.P(8) + Ui.P(168);
+            int blockH = BlockHeight;
+            // vertically centred block (slightly above geometric centre for optical balance)
+            int top = Math.Max(Ui.P(24), (Height - blockH) / 2 - Ui.P(20));
+            _buttonsTop = top;
+            if (totalW > cw)
+            {
+                int by = _buttonsTop;
+                BtnOpen.SetBounds(cx, by, cw, btnH); by += btnH + Ui.P(8);
+                BtnFolder.SetBounds(cx, by, cw, btnH); by += btnH + Ui.P(8);
+                BtnUrl.SetBounds(cx, by, cw, btnH);
+                _buttonsBottom = by + btnH + Ui.P(28);
+            }
+            else
+            {
+                int x = cx + (cw - totalW) / 2;
+                BtnOpen.SetBounds(x, _buttonsTop, Ui.P(168), btnH);
+                BtnFolder.SetBounds(x + Ui.P(176), _buttonsTop, Ui.P(168), btnH);
+                BtnUrl.SetBounds(x + Ui.P(352), _buttonsTop, Ui.P(168), btnH);
+                _buttonsBottom = _buttonsTop + btnH + Ui.P(28);
+            }
+        }
+
+        private string ReasonText => _main.LastError != null ? _main.LastError : "Перетащите файлы сюда или вставьте ссылку (Ctrl+V)";
+
+        private int RecentsTop => _buttonsBottom + Ui.P(22);
+
+        public void UpdateLayout()
+        {
+            int cw = ContentWidth, cx = ContentX;
+            int y = RecentsTop + Ui.P(28);
+            for (int i = 0; i < MaxRecent; i++)
+            {
+                var rm = _recentRemove[i];
+                bool show = i < _recentCount && i == _recentHover;
+                rm.Visible = show;
+                if (i < _recentCount) rm.Bounds = new Rectangle(cx + cw - Ui.P(34), y + Ui.P(4), Ui.P(30), Ui.P(30));
+                y += Ui.P(40);
+            }
+            BtnRecentHeader.Visible = _recentCount > 0;
+            if (_recentCount > 0) BtnRecentHeader.Bounds = new Rectangle(cx + cw - Ui.P(84), RecentsTop, Ui.P(84), Ui.P(28));
+            BtnOpen.TabStop = true; BtnFolder.TabStop = true; BtnUrl.TabStop = true;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.HighQuality(g);
+            var t = Theme.Current;
+            g.Clear(t.Bg);
+            int cw = ContentWidth, cx = ContentX;
+
+            if (DropHighlight)
+            {
+                using (var pen = new Pen(t.Accent, Ui.Pf(2f)))
+                {
+                    float m = Ui.Pf(10);
+                    using (var path = Ui.Round(new RectangleF(m, m, Width - 2 * m, Height - 2 * m), Ui.Pf(12))) g.DrawPath(pen, path);
+                }
+                using (var f = Ui.Font(13f, FontStyle.Bold))
+                    Ui.DrawText(g, "Отпустите, чтобы открыть", f, t.Accent, new RectangleF(cx, Ui.P(18), cw, Ui.P(24)), Ui.SfCenter);
+            }
+
+            // Hint under buttons (or error)
+            using (var f = Ui.Font(12.5f))
+                Ui.DrawText(g, ReasonText, f, _main.LastError != null ? t.Error : t.Text3, new RectangleF(cx, _buttonsBottom, cw, Ui.P(22)), Ui.SfCenter);
+
+            int y = RecentsTop;
+            if (_recentCount > 0)
+            {
+                using (var f = Ui.Font(12f, FontStyle.Bold))
+                    Ui.DrawText(g, "Недавнее", f, t.Text2, new RectangleF(cx, y, Ui.P(120), Ui.P(28)), Ui.SfLeft);
+                y += Ui.P(28);
+
+                int rx = cx, rw = cw;
+                var clip = g.Clip;
+                g.SetClip(new RectangleF(0, _buttonsBottom + Ui.P(22), Width, Math.Max(0, Height - _buttonsBottom - Ui.P(10))));
+                for (int i = 0; i < _recentCount; i++)
+                {
+                    var it = RecentItems[i];
+                    var row = new RectangleF(rx, y, rw, Ui.P(40));
+                    bool hover = i == _recentHover;
+                    if (hover) Ui.FillRound(g, t.SurfaceHi, row, Ui.Pf(8));
+                    string glyph = it.IsOnline ? Ico.Link : (it.IsVideo ? Ico.Movie : Ico.MusicNote);
+                    Ico.Draw(g, glyph, hover ? t.Accent : t.Text2, rx + Ui.P(12) + Ui.Pf(10), y + Ui.P(20), Ui.Pf(18));
+                    using (var ft = Ui.Font(13.5f))
+                        Ui.DrawText(g, it.Title ?? it.Source, ft, t.Text, new RectangleF(rx + Ui.P(44), y + Ui.P(2), rw - Ui.P(130), Ui.P(20)), Ui.SfLeft);
+                    using (var fs = Ui.Font(11.5f))
+                        Ui.DrawText(g, Fmt.Ago(it.Timestamp) + "  ·  " + (it.IsOnline ? HostOf(it.Source) : it.Source), fs, t.Text3, new RectangleF(rx + Ui.P(44), y + Ui.P(20), rw - Ui.P(80), Ui.P(16)), Ui.SfLeft);
+                    y += Ui.P(40);
+                }
+                g.Clip = clip;
+                _recentsArea = new RectangleF(cx, RecentsTop + Ui.P(28), cw, _recentCount * Ui.P(40));
+            }
+        }
+
+        private static string HostOf(string url)
+        {
+            try { return new Uri(url).Host.Replace("www.", ""); } catch { return ""; }
+        }
+
+        private int HitRecent(Point p)
+        {
+            int y = RecentsTop + Ui.P(28);
+            if (p.X < ContentX || p.X > ContentX + ContentWidth) return -1;
+            if (p.Y < y) return -1;
+            int i = (p.Y - y) / Ui.P(40);
+            return i >= 0 && i < _recentCount ? i : -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int h = HitRecent(e.Location);
+            if (h != _recentHover) { _recentHover = h; UpdateLayout(); Invalidate(); }
+            Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+            base.OnMouseMove(e);
+        }
+        protected override void OnMouseLeave(EventArgs e) { if (_recentHover != -1) { _recentHover = -1; UpdateLayout(); Invalidate(); } base.OnMouseLeave(e); }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                int h = HitRecent(e.Location);
+                if (h >= 0 && RecentItems != null && h < RecentItems.Length) { RecentClicked?.Invoke(RecentItems[h]); return; }
+            }
+            else if (e.Button == MouseButtons.Right)
+            {
+                int h = HitRecent(e.Location);
+                if (h >= 0) _main.ShowRecentItemMenu(h, PointToScreen(e.Location));
+            }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e) { base.OnKeyDown(e); }
+    }
+
+    /// <summary>Primary/secondary text+icon button.</summary>
+    internal sealed class ButtonEx : Control
+    {
+        public new string Text = "";
+        public string Glyph;
+        public bool Primary;
+        public bool AutoSizeButton;
+        public float TextSize = 13.5f;
+        private bool _hover, _down;
+        private const int PadH = 14;
+        private const int IconGap = 8;
+
+        public ButtonEx()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            TabStop = true;
+            Cursor = Cursors.Hand;
+            // Windows Forms: use the built-in InputCursor so keyboard users see it via default Tab logic
+            AccessibleName = null;
+        }
+
+        public void SetText(string s) { Text = s; Invalidate(); }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _down = true; Focus(); Invalidate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override bool IsInputKey(Keys k) { if (k == Keys.Space || k == Keys.Enter) return true; return base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; } base.OnKeyDown(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; Ui.HighQuality(g);
+            var t = Theme.Current;
+            bool en = Enabled;
+            Color bg = Primary ? (en ? (_hover ? t.AccentHover : t.Accent) : t.SurfaceHi2) : (_hover ? t.SurfaceHi : t.SurfaceHi);
+            if (!Primary && _down) bg = t.SurfaceHi2;
+            if (Primary && _down && en) bg = Ui.Blend(t.AccentHover, Color.Black, 0.12f);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            float pill = Height / 2f;
+            Ui.FillRound(g, bg, r, pill);
+            if (!Primary) Ui.StrokeRound(g, _hover ? t.BorderStrong : t.Border, r, pill, 1f);
+            if (Focused && ShowFocusCues) Ui.StrokeRound(g, Primary ? t.AccentHover : t.Accent, new RectangleF(1, 1, Width - 2, Height - 2), pill, 2f);
+            Color fg = Primary ? t.OnAccent : t.Text;
+            if (!en) fg = t.Text3;
+
+            float cx = Width / 2f, cy = Height / 2f;
+            using (var f = Ui.Font(TextSize, Primary ? FontStyle.Bold : FontStyle.Regular))
+            using (var b = new SolidBrush(fg))
+            {
+                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+                float tw = 0;
+                if (!string.IsNullOrEmpty(Text)) tw = g.MeasureString(Text, f, 1000, StringFormat.GenericTypographic).Width;
+                float gw = string.IsNullOrEmpty(Glyph) ? 0 : Ui.Pf(18);
+                float total = tw + (gw > 0 ? gw + (string.IsNullOrEmpty(Text) ? 0 : Ui.Pf(IconGap)) : 0);
+                float x = cx - total / 2f;
+                if (gw > 0)
+                {
+                    Ico.Draw(g, Glyph, fg, x + gw / 2f, cy, Ui.Pf(18));
+                    x += gw + Ui.Pf(IconGap);
+                }
+                if (!string.IsNullOrEmpty(Text))
+                    g.DrawString(Text, f, b, new RectangleF(x, 0, Math.Max(10, Width - x), Height), new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+            }
+        }
+    }
+
+    /// <summary>Text link button.</summary>
+    internal sealed class LinkEx : Control
+    {
+        public new string Text = "";
+        private bool _hover;
+        public LinkEx()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent; TabStop = true; Cursor = Cursors.Hand;
+        }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override bool IsInputKey(Keys k) { if (k == Keys.Space || k == Keys.Enter) return true; return base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; } base.OnKeyDown(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; Ui.HighQuality(g);
+            var t = Theme.Current;
+            using (var f = Ui.Font(12.5f))
+            {
+                var sf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                using (var b = new SolidBrush(_hover ? t.Accent : t.Text2)) g.DrawString(Text, f, b, new RectangleF(0, 0, Width, Height), sf);
+                if (_hover || Focused)
+                {
+                    using (var b = new SolidBrush(Focused ? t.Accent : t.Text2)) g.FillRectangle(b, Width - Ui.Pf(48), Height - Ui.Pf(3), Ui.Pf(48), Ui.Pf(1));
+                }
+            }
+        }
+    }
+}
