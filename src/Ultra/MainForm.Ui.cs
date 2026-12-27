@@ -585,6 +585,56 @@ namespace Ultra.Controls
             Toast("Позиция " + Fmt.Time(Player.Time) + " из " + Fmt.Time(Player.Duration), 1600, true);
         }
 
+        // ================= Media keys =================
+        private int _lastAppCmd;
+        private int _lastAppCmdAt;
+
+        /// <summary>Handles a media-key command (⏯ / Stop / ⏭ / ⏮ / Play / Pause). Such a key press reaches us
+        /// in two shapes: as WM_APPCOMMAND and/or as WM_KEYDOWN with VK_MEDIA_* / VK_PAUSE (which ProcessCmdKey
+        /// maps to the same app commands). One press can deliver both, so a repeat of the same command within
+        /// 350 ms is treated as the same press — otherwise pause would toggle twice and appear to do nothing.</summary>
+        public bool HandleAppCommand(int cmd)
+        {
+            bool known = cmd == NativeMethods.APPCOMMAND_MEDIA_PLAY_PAUSE || cmd == NativeMethods.APPCOMMAND_MEDIA_STOP
+                         || cmd == NativeMethods.APPCOMMAND_MEDIA_NEXTTRACK || cmd == NativeMethods.APPCOMMAND_MEDIA_PREVIOUSTRACK
+                         || cmd == NativeMethods.APPCOMMAND_MEDIA_PLAY || cmd == NativeMethods.APPCOMMAND_MEDIA_PAUSE;
+            if (!known) return false;
+            int now = Environment.TickCount;
+            if (_lastAppCmd == cmd && unchecked((uint)(now - _lastAppCmdAt)) < 350u) return true;
+            _lastAppCmd = cmd; _lastAppCmdAt = now;
+
+            if (_dialogOpen || _current == null || _showHome)
+            {
+                // On the home screen the play key starts the queue, like Space does.
+                if ((cmd == NativeMethods.APPCOMMAND_MEDIA_PLAY_PAUSE || cmd == NativeMethods.APPCOMMAND_MEDIA_PLAY)
+                    && !_dialogOpen && _queue.Count > 0)
+                    PlayQueueIndex(Math.Max(0, Math.Min(_queue.Count - 1, _queueIndex < 0 ? 0 : _queueIndex)), true);
+                return true;
+            }
+            switch (cmd)
+            {
+                case NativeMethods.APPCOMMAND_MEDIA_PLAY_PAUSE:
+                    TogglePlayPause();
+                    break;
+                case NativeMethods.APPCOMMAND_MEDIA_PLAY:
+                    if (Player != null && Player.Paused) TogglePlayPause();
+                    break;
+                case NativeMethods.APPCOMMAND_MEDIA_PAUSE:
+                    if (Player != null && !Player.Paused) TogglePlayPause();
+                    break;
+                case NativeMethods.APPCOMMAND_MEDIA_STOP:
+                    GoHome();
+                    break;
+                case NativeMethods.APPCOMMAND_MEDIA_NEXTTRACK:
+                    ActNext();
+                    break;
+                case NativeMethods.APPCOMMAND_MEDIA_PREVIOUSTRACK:
+                    ActPrev();
+                    break;
+            }
+            return true;
+        }
+
         // ================= Keyboard =================
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
@@ -607,6 +657,15 @@ namespace Ultra.Controls
             {
                 _kbMode = true;
                 return base.ProcessCmdKey(ref msg, keyData);
+            }
+            if (!ctrl && !alt)
+            {
+                // Keyboard media keys: Play/Pause (⏯), Stop, next/previous track, and the Pause/Break key.
+                int mediaCmd = key == Keys.MediaPlayPause || key == Keys.Pause ? NativeMethods.APPCOMMAND_MEDIA_PLAY_PAUSE
+                    : key == Keys.MediaStop ? NativeMethods.APPCOMMAND_MEDIA_STOP
+                    : key == Keys.MediaNextTrack ? NativeMethods.APPCOMMAND_MEDIA_NEXTTRACK
+                    : key == Keys.MediaPreviousTrack ? NativeMethods.APPCOMMAND_MEDIA_PREVIOUSTRACK : 0;
+                if (mediaCmd != 0) { HandleAppCommand(mediaCmd); return true; }
             }
 
             if (key == Keys.Escape)

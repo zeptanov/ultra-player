@@ -587,6 +587,13 @@ namespace Ultra.Controls
                 // Aspect-ratio lock: adjusts the proposed RECT in place before DefWindowProc finishes sizing.
                 if (HandleAspectSizing(m)) m.Result = (IntPtr)1;
             }
+            if (m.Msg == NativeMethods.WM_APPCOMMAND)
+            {
+                // Media keys (⏯, Stop, ⏭, ⏮): handled here and marked as handled, so the shell does not
+                // forward the press to mpv's SMTC session as well (that double-toggled pause).
+                int appCmd = (int)(((long)m.LParam >> 16) & 0x0FFF);
+                if (HandleAppCommand(appCmd)) { m.Result = (IntPtr)1; return; }
+            }
             if (m.Msg == 0x0083 && _compactMode) { m.Result = IntPtr.Zero; return; }
             if (m.Msg == 0x0086 /*WM_NCACTIVATE*/ && !_compactMode) { m.Result = (IntPtr)1; return; }
             if (m.Msg == WM_DROPFILES && m.WParam != IntPtr.Zero)

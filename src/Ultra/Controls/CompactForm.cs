@@ -169,11 +169,25 @@ namespace Ultra.Controls
             base.OnMouseWheel(e);
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_APPCOMMAND && _main != null)
+            {
+                int appCmd = (int)(((long)m.LParam >> 16) & 0x0FFF);
+                if (_main.HandleAppCommand(appCmd)) { m.Result = (IntPtr)1; return; }
+            }
+            base.WndProc(ref m);
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             var key = keyData & Keys.KeyCode;
             if (key == Keys.Escape) { _main.ActCompactToggle(); return true; }
             if (key == Keys.Space || key == Keys.K) { _main.TogglePlayPause(); return true; }
+            if (key == Keys.MediaPlayPause || key == Keys.Pause) { _main.HandleAppCommand(NativeMethods.APPCOMMAND_MEDIA_PLAY_PAUSE); return true; }
+            if (key == Keys.MediaStop) { _main.HandleAppCommand(NativeMethods.APPCOMMAND_MEDIA_STOP); return true; }
+            if (key == Keys.MediaNextTrack) { _main.HandleAppCommand(NativeMethods.APPCOMMAND_MEDIA_NEXTTRACK); return true; }
+            if (key == Keys.MediaPreviousTrack) { _main.HandleAppCommand(NativeMethods.APPCOMMAND_MEDIA_PREVIOUSTRACK); return true; }
             if (key == Keys.Left) { _main.ActSeekRel(-10); return true; }
             if (key == Keys.Right) { _main.ActSeekRel(10); return true; }
             if (key == Keys.Up) { _main.ActVolumeStep(5, false); return true; }

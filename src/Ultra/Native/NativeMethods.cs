@@ -95,6 +95,8 @@ namespace Ultra.Native
         public const int APPCOMMAND_MEDIA_PREVIOUSTRACK = 12;
         public const int APPCOMMAND_MEDIA_STOP = 13;
         public const int APPCOMMAND_MEDIA_PLAY_PAUSE = 14;
+        public const int APPCOMMAND_MEDIA_PLAY = 46;
+        public const int APPCOMMAND_MEDIA_PAUSE = 47;
 
         [DllImport("user32.dll")] public static extern bool GetKeyboardState(byte[] lpKeyState);
         [DllImport("user32.dll")] public static extern bool ToUnicode(uint wVirtKey, uint wScanCode, byte[] lpKeyState, [Out] char[] pwszBuff, int cchBuff, uint wFlags);
