@@ -533,6 +533,7 @@ namespace Ultra.Controls
             {
                 try { Store.PrunePositions(); Store.SavePositions(); } catch { }
             });
+            try { AutoCheckUpdatesIfDue(); } catch { }
             try
             {
                 string cadence = S.YtDlpAutoUpdate;

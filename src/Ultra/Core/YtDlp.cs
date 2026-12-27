@@ -53,6 +53,17 @@ namespace Ultra.Core
         public string ToolPath { get; }
         public string FfmpegPath { get; private set; }   // may be null
         private static readonly Regex VersionRe = new Regex(@"^\d{4}\.\d{2}\.\d{2}(\.\d+)?$", RegexOptions.Compiled);
+        // VK Video: yt-dlp's VK extractor only matches /video-<id>; /live-<id> falls back to the generic
+        // extractor, which lands on badbrowser.php and fails. The same video opens fine as /video-<id>.
+        private static readonly Regex VkLiveRe = new Regex(
+            @"^(https?://(?:(?:m|new|vksport)\.)?vk(?:video)?\.(?:ru|com))/live-(\d+_\d+)(?=$|[/?#])",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        public static string NormalizeExtractorUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return url;
+            return VkLiveRe.Replace(url.Trim(), "$1/video-$2");
+        }
 
         public YtDlp(string root)
         {
@@ -338,6 +349,7 @@ namespace Ultra.Core
         public StreamInfo Extract(string url, string quality, string cookiesBrowser, IList<string> extraArgs, CancellationToken ct, Action<string> onProgress)
         {
             if (!IsAvailable) throw new YtException(YtErrorKind.ToolMissing, "Компонент yt-dlp не найден.");
+            url = NormalizeExtractorUrl(url);
             var args = BuildBaseArgs();
             args.AddRange(extraArgs ?? new List<string>());
             if (!string.IsNullOrEmpty(cookiesBrowser)) { args.Add("--cookies-from-browser"); args.Add(cookiesBrowser); }

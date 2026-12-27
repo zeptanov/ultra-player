@@ -138,6 +138,9 @@ namespace Ultra.Core
                     m.Option("audio-pitch-correction", "yes");
                     m.Option("audio-client-name", "Ultra");
                     m.Option("media-controls", "yes");
+                    // Anchor the picture to the top edge: the letterbox bar then collects at the bottom,
+                    // where the floating control bar covers black instead of the video frame.
+                    m.Option("video-align-y", "-1");
                     m.Option("vo-cursor-blur", "no");
                     m.Option("demuxer-max-bytes", "48MiB");
                     m.Option("demuxer-max-back-bytes", "16MiB");
@@ -168,7 +171,7 @@ namespace Ultra.Core
                 Mpv.Observe("current-tracks/audio/id", Mpv.FORMAT_NONE);
                 Mpv.Observe("current-tracks/sub/id", Mpv.FORMAT_NONE);
                 Mpv.Observe("sub-visibility", Mpv.FORMAT_NONE);
-                Mpv.Observe("current-hwdec", Mpv.FORMAT_NONE);
+                Mpv.Observe("hwdec-current", Mpv.FORMAT_NONE);
                 Mpv.Observe("demuxer-cache-state", Mpv.FORMAT_NONE);
                 Mpv.Observe("paused-for-cache", Mpv.FORMAT_NONE);
                 Mpv.RequestLogLevel("v");
@@ -194,6 +197,9 @@ namespace Ultra.Core
                 if (_logRing.Count > 320) _logRing.RemoveRange(0, _logRing.Count - 320);
                 _logRing.Add(DateTime.Now.ToString("HH:mm:ss") + " " + line);
             }
+            // With ULTRA_PERF=1, surface mpv warnings/errors and decode-path lines in the perf log for diagnostics.
+            if (Perf.Enabled && (line.StartsWith("[error]") || line.StartsWith("[warn]") || line.Contains("hwdec") || line.Contains("VO:") || line.Contains("vd:") || line.Contains("vo/gpu") || line.Contains("cplayer") || line.Contains("Failed")))
+                Perf.Mark("mpvlog " + line.TrimEnd());
         }
 
         private void OnProperty(string name, int format)
@@ -225,8 +231,8 @@ namespace Ultra.Core
                         break;
                     case "sub-visibility":
                         { bool v = ctx.Get("sub-visibility") == "yes"; if (v != SubsVisible) { SubsVisible = v; try { SubsChanged?.Invoke(); } catch { } } break; }
-                    case "current-hwdec":
-                        HwdecCurrent = ctx.Get("current-hwdec") ?? ""; break;
+                    case "hwdec-current":
+                        HwdecCurrent = ctx.Get("hwdec-current") ?? ""; break;
                     case "paused-for-cache":
                         Buffering = ctx.Get("paused-for-cache") == "yes"; break;
                     case "demuxer-cache-state":

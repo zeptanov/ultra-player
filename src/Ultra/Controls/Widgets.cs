@@ -504,6 +504,74 @@ namespace Ultra.Controls
         }
     }
 
+    /// <summary>Compact pill switch with a caption, used in the control bar (e.g. autoplay next).</summary>
+    internal sealed class ToggleChip : Control
+    {
+        private bool _on;
+        private bool _hover;
+        public string Caption = "";
+        public event Action<bool> Changed;
+
+        public ToggleChip()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            TabStop = true;
+            Cursor = Cursors.Hand;
+        }
+
+        public bool On => _on;
+
+        public void SetOn(bool v, bool raise = false)
+        {
+            if (_on == v) return;
+            _on = v;
+            Invalidate();
+            if (raise) Changed?.Invoke(v);
+        }
+
+        public int PreferredWidth()
+        {
+            var t = Theme.Current;
+            var f = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
+            int tw = string.IsNullOrEmpty(Caption) ? 0 : TextRenderer.MeasureText(Caption, f).Width;
+            return Ui.P(30) + (tw > 0 ? tw + Ui.P(8) : 0) + Ui.P(16);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override bool IsInputKey(Keys k) { if (k == Keys.Space) return true; return base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space) { _on = !_on; Invalidate(); Changed?.Invoke(_on); e.Handled = true; } base.OnKeyDown(e); }
+        protected override void OnClick(EventArgs e) { _on = !_on; Invalidate(); Changed?.Invoke(_on); base.OnClick(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; Ui.HighQuality(g);
+            var t = Theme.Current;
+            Color fg = Enabled ? ForeColor : Color.FromArgb(120, ForeColor);
+            int cy = Height / 2;
+            float trackW = Ui.Pf(30), trackH = Ui.Pf(16);
+            var track = new RectangleF(Ui.Pf(2), cy - trackH / 2f, trackW, trackH);
+            Color surface = Parent != null && Parent.BackColor.A > 200 ? Parent.BackColor : t.Bg;
+            if (_on)
+                Ui.FillRound(g, fg, track, trackH / 2f);
+            else
+                Ui.StrokeRound(g, Color.FromArgb(_hover ? 170 : 110, fg), track, trackH / 2f, Math.Max(1.2f, Ui.Pf(1.3f)));
+            float kd = Ui.Pf(11f);
+            float kx = _on ? track.Right - kd - Ui.Pf(2.5f) : track.X + Ui.Pf(2.5f);
+            var knob = new RectangleF(kx, cy - kd / 2f, kd, kd);
+            Ui.FillRound(g, _on ? surface : Color.FromArgb(_hover ? 210 : 160, fg), knob, kd / 2f);
+            if (Focused && ShowFocusCues) Ui.StrokeRound(g, fg, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(6), 1.2f);
+            if (!string.IsNullOrEmpty(Caption))
+            {
+                var f = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
+                Ui.DrawText(g, Caption, f, fg, new RectangleF(track.Right + Ui.Pf(8), 0, Width - track.Right - Ui.Pf(8), Height), Ui.SfLeft);
+            }
+        }
+    }
+
     /// <summary>Segmented option selector (e.g. theme / hwdec / sub-size).</summary>
     internal sealed class SegmentedControl : Control
     {

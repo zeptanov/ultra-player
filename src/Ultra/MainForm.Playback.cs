@@ -741,6 +741,9 @@ namespace Ultra.Controls
             if (_current == null) return;
             // The stream is running: a pending "connecting" timer must not bring the loading screen back.
             StopConnectTimer();
+            // Hide a "connecting" overlay BEFORE laying out: the overlay pass hides the video surface
+            // (videoStage=false) and a layout done while it is still visible leaves the picture hidden.
+            HideStatusIfNotError();
             double firstFrameMs = (DateTime.Now - _loadStartedAt).TotalMilliseconds;
             Perf.Mark($"file-loaded in {firstFrameMs:0} ms ({Path.GetFileName(_current.Source ?? _current.Title)})");
             if (_pendingStartToast && _pendingStartSec > 0)
@@ -790,7 +793,6 @@ namespace Ultra.Controls
                 _isCompactPending = false;
                 if (_audioMode) EnterCompact();
             }
-            HideStatusIfNotError();
         }
         private bool _isCompactPending;
 
@@ -807,8 +809,11 @@ namespace Ultra.Controls
         {
             if (_current != null && !_current.IsOnline) Store.RemovePosition(_current.Source);
             if (_repeatMode == 2) { PlayQueueIndex(_queueIndex, false); return; }
-            var next = NextIndex();
-            if (_queue.Count > 1 && next >= 0 && next != _queueIndex) { PlayQueueIndex(next, false); return; }
+            if (S.AutoPlayNext)
+            {
+                var next = NextIndex();
+                if (_queue.Count > 1 && next >= 0 && next != _queueIndex) { PlayQueueIndex(next, false); return; }
+            }
             // keep last frame (keep-open) — show controls
             _overlayVisible = true; _overlayDeadline = DateTime.Now.AddSeconds(3.5);
             LayoutChildren();

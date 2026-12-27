@@ -37,6 +37,9 @@ namespace Ultra.Core
         public bool RegisterFiles = true;      // register Ultra as a candidate handler for media extensions
         public bool CloseToHome = true;        // first × returns to the home screen, the next one closes the app
         public bool MinimizeToTray = false;    // closing the window keeps Ultra running in the system tray
+        public bool AutoPlayNext = true;       // when a file ends, continue with the next queued item
+        public bool AutoCheckUpdates = true;   // check GitHub Releases for a new Ultra version on launch
+        public string UpdateLastCheck = "";     // UTC timestamp of the last update check
 
         // Runtime-only
         [ScriptIgnore] public bool Portable;
@@ -152,6 +155,9 @@ namespace Ultra.Core
             if (d.TryGetValue("RegisterFiles", out v) && BoolVal(v) is bool rf) s.RegisterFiles = rf;
             if (d.TryGetValue("CloseToHome", out v) && BoolVal(v) is bool cth) s.CloseToHome = cth;
             if (d.TryGetValue("MinimizeToTray", out v) && BoolVal(v) is bool mtt) s.MinimizeToTray = mtt;
+            if (d.TryGetValue("AutoPlayNext", out v) && BoolVal(v) is bool apn) s.AutoPlayNext = apn;
+            if (d.TryGetValue("AutoCheckUpdates", out v) && BoolVal(v) is bool acu) s.AutoCheckUpdates = acu;
+            if (d.TryGetValue("UpdateLastCheck", out v) && v is string ulc) s.UpdateLastCheck = ulc;
         }
 
         public string SettingsPath => Path.Combine(DataDir, "settings.json");
@@ -173,6 +179,7 @@ namespace Ultra.Core
                     ["SaveDir"] = SaveDir, ["YtDlpAutoUpdate"] = YtDlpAutoUpdate, ["YtDlpLastCheck"] = YtDlpLastCheck,
                     ["LastUrl"] = LastUrl, ["LastFile"] = LastFile, ["Quality"] = Quality,
                     ["RegisterFiles"] = RegisterFiles, ["CloseToHome"] = CloseToHome, ["MinimizeToTray"] = MinimizeToTray,
+                    ["AutoPlayNext"] = AutoPlayNext, ["AutoCheckUpdates"] = AutoCheckUpdates, ["UpdateLastCheck"] = UpdateLastCheck,
                 };
                 AtomicWrite(SettingsPath, ser.Serialize(d));
             }
@@ -190,6 +197,8 @@ namespace Ultra.Core
             RegisterFiles = def.RegisterFiles;
             CloseToHome = def.CloseToHome;
             MinimizeToTray = def.MinimizeToTray;
+            AutoPlayNext = def.AutoPlayNext;
+            AutoCheckUpdates = def.AutoCheckUpdates;
         }
 
         /// <summary>Application version as shown in UI (single source of truth).</summary>

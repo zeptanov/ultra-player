@@ -33,6 +33,11 @@ namespace Ultra.Controls
         private Label _lblYtDetails;
         private bool _ytDetailsOpen;
 
+        // in-app update UI state
+        private Label _lblUpdStatus;
+        private ButtonEx _btnUpdCheck, _btnUpdInstall;
+        private LinkEx _lnkUpdNotes;
+
         public SettingsPanel(MainForm main)
         {
             _main = main;
@@ -354,6 +359,38 @@ namespace Ultra.Controls
                 _main.OnSettingsChanged();
             });
 
+            // ---------------- Обновления ----------------
+            Section("Обновления");
+            _lblUpdStatus = Lbl("", 12f, false, t.Text2, pad, y, cw, Ui.P(46));
+            _lblUpdStatus.AutoEllipsis = true;
+            y += Ui.P(50);
+            {
+                int gapU = Ui.P(8), bhU = Ui.P(34), bwU = Math.Max(Ui.P(110), (cw - gapU) / 2);
+                _btnUpdCheck = new ButtonEx { Text = "Проверить обновления", TextSize = 12.5f };
+                _btnUpdInstall = new ButtonEx { Text = "Скачать и установить", TextSize = 12.5f, Primary = true };
+                _btnUpdCheck.SetBounds(pad, y, bwU, bhU);
+                _btnUpdInstall.SetBounds(pad + bwU + gapU, y, Math.Min(bwU, Math.Max(Ui.P(90), cw - bwU - gapU)), bhU);
+                _btnUpdCheck.Click += (s2, e2) => _main.StartUpdateCheck(true);
+                _btnUpdInstall.Click += (s2, e2) => _main.StartUpdateInstall();
+                cont.Controls.Add(_btnUpdCheck); cont.Controls.Add(_btnUpdInstall);
+                y += bhU + Ui.P(8);
+            }
+            _lnkUpdNotes = new LinkEx { Text = "Что нового в этой версии" };
+            _lnkUpdNotes.SetBounds(pad, y, Math.Min(Ui.P(260), cw), Ui.P(22));
+            _lnkUpdNotes.Click += (s2, e2) =>
+            {
+                var info = _main.UpdateInfo;
+                if (info != null && !string.IsNullOrEmpty(info.Notes))
+                    _main.ShowLogDialog("Ultra " + info.Version + " — что нового", info.Notes);
+            };
+            cont.Controls.Add(_lnkUpdNotes);
+            y += Ui.P(28);
+            Toggle("Проверять обновления автоматически", "Ultra раз в сутки спрашивает GitHub Releases при запуске", s.AutoCheckUpdates, v =>
+            {
+                s.AutoCheckUpdates = v;
+                _main.OnSettingsChanged();
+            });
+
             // ---------------- Данные ----------------
             Section("Данные");
             Lbl("Настройки, история и позиции хранятся только на этом компьютере:", 11.5f, false, t.Text3, pad, y, cw, Ui.P(38));
@@ -410,6 +447,26 @@ namespace Ultra.Controls
             Invalidate();
             Perf.Mark($"settings controls={cont.Controls.Count}");
             ProbeVersionAsync();
+            RefreshUpdateUi();
+        }
+
+        /// <summary>Refreshes the «Обновления» block from MainForm's update state.</summary>
+        public void RefreshUpdateUi()
+        {
+            if (_lblUpdStatus == null || _lblUpdStatus.IsDisposed) return;
+            var t = Theme.Current;
+            _lblUpdStatus.Text = _main.UpdateStatusText;
+            _lblUpdStatus.ForeColor = !string.IsNullOrEmpty(_main.UpdateError) ? t.Error : t.Text2;
+            bool busy = _main.UpdateBusy;
+            _btnUpdCheck.Enabled = !busy;
+            _btnUpdCheck.SetText(_main.UpdateChecking ? "Проверка…" : "Проверить обновления");
+            bool canInstall = !busy && _main.UpdateInfo != null && _main.UpdateInfo.HasAsset;
+            _btnUpdInstall.Enabled = canInstall;
+            _btnUpdInstall.SetText(_main.UpdateDownloading
+                ? ("Загрузка… " + (_main.UpdatePercent >= 0 ? _main.UpdatePercent + "%" : ""))
+                : "Скачать и установить");
+            if (_lnkUpdNotes != null)
+                _lnkUpdNotes.Visible = _main.UpdateInfo != null && !string.IsNullOrEmpty(_main.UpdateInfo.Notes) && !_main.UpdateDownloading;
         }
 
         private static readonly System.Reflection.PropertyInfo DoubleBufferedProp =
