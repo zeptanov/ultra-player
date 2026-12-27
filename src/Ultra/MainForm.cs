@@ -36,8 +36,10 @@ namespace Ultra.Controls
 
         // timers
         private readonly System.Windows.Forms.Timer _uiTimer = new System.Windows.Forms.Timer { Interval = 80 };
-        private readonly System.Windows.Forms.Timer _overlayTimer = new System.Windows.Forms.Timer { Interval = 70 };
+        private readonly System.Windows.Forms.Timer _overlayTimer = new System.Windows.Forms.Timer { Interval = 100 };
         private System.Windows.Forms.Timer _saveTimer;
+        private System.Windows.Forms.Timer _closeHomeTimer;
+        private bool _readyToExit;
 
         // window state
         private bool _fullscreen;
@@ -180,8 +182,7 @@ namespace Ultra.Controls
             _overlayTimer.Tick += (s, e) => OverlayTimerTick();
             _saveTimer = new System.Windows.Forms.Timer { Interval = 600 };
             _saveTimer.Tick += (s, e) => { _saveTimer.Stop(); if (!_exiting) S.Save(); };
-            _uiTimer.Start();
-            _overlayTimer.Start();
+            // Both timers are started on demand (playback / visible video overlay), never idling on the home screen.
             Perf.Mark("MainForm ctor done");
         }
 
@@ -307,6 +308,9 @@ namespace Ultra.Controls
         private void LayoutChildren()
         {
             if (!IsHandleCreated) return;
+            // While minimized Windows reports a 0×0 client area: keep the last real layout instead of
+            // collapsing every panel (a zero-width repaint made GDI+ DrawString throw ArgumentException).
+            if (WindowState == FormWindowState.Minimized) return;
             int W = ClientSize.Width, H = ClientSize.Height;
             if (W <= 0 || H <= 0) return;
             // NB: Control.Visible returns false until the form itself is shown, so track intended visibility locally.
@@ -318,6 +322,7 @@ namespace Ultra.Controls
             if (_compactMode)
             {
                 _home.Visible = _audio.Visible = _video.Visible = _status.Visible = _videoBar.Visible = _audioBar.Visible = _queuePanel.Visible = _settingsPanel.Visible = false;
+                EnsureUiTimer();
                 return;
             }
 
@@ -369,13 +374,23 @@ namespace Ultra.Controls
                 _videoBar.SetBounds(content.X + (content.Width - bw) / 2, content.Bottom - Ui.P(98), bw, Ui.P(90));
                 _videoBar.Visible = _overlayVisible;
                 if (_overlayVisible) _videoBar.BringToFront();
+                if (_ready && _overlayVisible && !_overlayTimer.Enabled) _overlayTimer.Start();
             }
             else _videoBar.Visible = false;
             if (topVisible) _topBar.BringToFront();
             if (queueVis) _queuePanel.BringToFront();
             if (settingsVis) _settingsPanel.BringToFront();
-            _audioBar.LayoutControls();
-            _videoBar.LayoutControls();
+            if (audioStage) _audioBar.LayoutControls();
+            if (videoStage) _videoBar.LayoutControls();
+            EnsureUiTimer();
+        }
+
+        /// <summary>The transport-refresh timer runs only while something is actually playing (or in compact mode).</summary>
+        private void EnsureUiTimer()
+        {
+            bool need = !_exiting && ((_ready && _current != null && !_showHome) || _compactMode);
+            if (need && !_uiTimer.Enabled) _uiTimer.Start();
+            else if (!need && _uiTimer.Enabled) _uiTimer.Stop();
         }
 
         // ================= Overlay & cursor =================
@@ -403,6 +418,7 @@ namespace Ultra.Controls
                 _videoBar.BringToFront();
                 _videoBar.RefreshButtons();
             }
+            if (!_overlayTimer.Enabled) _overlayTimer.Start();
         }
 
         private void HideOverlay()
@@ -416,40 +432,39 @@ namespace Ultra.Controls
 
         private void OverlayTimerTick()
         {
-            if (!_ready || _compactMode) return;
-            if (!VideoStageVisible)
+            if (!_ready || _compactMode || !VideoStageVisible)
             {
                 _overlayHover = false;
+                _overlayTimer.Stop();
                 return;
             }
             var p = Player;
-            // Keep the overlay pinned while the cursor is anywhere on the floating bar (including its
-            // child buttons/slider). Done in the already-running overlay timer — no extra polling timer.
-            bool overBar = false;
-            if (_overlayVisible && _videoBar.Visible && _videoBar.Width > 0)
-            {
-                var cp = PointToClient(Cursor.Position);
-                overBar = _videoBar.Bounds.Contains(cp);
-            }
-            _overlayHover = overBar;
-            bool stay = _overlayHover || p == null || p.Paused || p.Ended || p.Buffering || p.Seeking
+            if (p == null) { _overlayTimer.Stop(); return; }
+            // Keep the overlay pinned while the cursor rests on the bar or something is being dragged.
+            bool stay = p.Paused || p.Ended || p.Buffering || p.Seeking
                         || _videoBar.Seek.Dragging || _videoBar.VolumeSlider.Dragging
                         || Control.MouseButtons != MouseButtons.None;
+            if (!stay && _overlayVisible && _videoBar.Visible && _videoBar.Width > 0)
+            {
+                var cp = PointToClient(Cursor.Position);
+                stay = _videoBar.Bounds.Contains(cp);
+            }
+            _overlayHover = stay;
             if (_overlayVisible)
             {
                 if (stay) { _overlayDeadline = DateTime.Now.AddSeconds(1.6); return; }
-                if (DateTime.Now >= _overlayDeadline)
-                {
-                    _overlayVisible = false;
-                    _videoBar.Visible = false;
-                    _cursorDeadline = DateTime.Now.AddSeconds(0.6);
-                }
+                if (DateTime.Now < _overlayDeadline) return;
+                _overlayVisible = false;
+                _videoBar.Visible = false;
+                _cursorDeadline = DateTime.Now.AddSeconds(0.6);
+                return;
             }
-            else
+            if (DateTime.Now >= _cursorDeadline && !_cursorHidden)
             {
-                if (DateTime.Now >= _cursorDeadline && !_cursorHidden && !_fullscreen) { _cursorHidden = true; _video.HideCursor = true; }
-                else if (DateTime.Now >= _cursorDeadline && _fullscreen && !_cursorHidden) { _cursorHidden = true; _video.HideCursor = true; }
+                _cursorHidden = true;
+                _video.HideCursor = true;
             }
+            if (_cursorHidden) _overlayTimer.Stop(); // nothing left to do until the next mouse move
         }
 
         private void UiTimerTick()
@@ -469,6 +484,11 @@ namespace Ultra.Controls
                     _videoBar.RefreshButtons();
                     _audioBar.RefreshButtons();
                 }
+            }
+            else if (!_compactMode)
+            {
+                _uiTimer.Stop(); // idle: no periodic wake-ups on the home/error screens
+                return;
             }
             if (_compactMode && _compact != null && _compact.Visible) _compact.Invalidate();
         }
@@ -631,12 +651,44 @@ namespace Ultra.Controls
             if (IsHandleCreated) LayoutChildren();
         }
 
+        /// <summary>Closes the player screen, drawers and fullscreen state, showing the home screen
+        /// (used when the window is closed from anywhere but the home screen).</summary>
+        private void ReturnToHomeForClose()
+        {
+            try { SaveCurrentPosition(true); } catch { }
+            try { CancelResolveInternal(); } catch { }
+            if (_compactMode) { try { ExitCompact(); } catch { } }
+            if (_fullscreen) { try { SetFullscreen(false); } catch { } }
+            _settingsVisible = false;
+            _playlistVisible = false;
+            StopAndShowHome();
+            LayoutChildren();
+            Invalidate(true);
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             if (!_exiting && e.CloseReason == CloseReason.UserClosing)
             {
+                if (!_readyToExit)
+                {
+                    bool onHome = _showHome && _current == null && !_fullscreen && !_compactMode && !_settingsVisible && !_playlistVisible && !_statusVisible;
+                    if (!onHome)
+                    {
+                        // Closing the window first returns to the home screen, then closes.
+                        e.Cancel = true;
+                        _readyToExit = true;
+                        ReturnToHomeForClose();
+                        _closeHomeTimer?.Stop();
+                        _closeHomeTimer = new System.Windows.Forms.Timer { Interval = 220 };
+                        _closeHomeTimer.Tick += (s, a) => { _closeHomeTimer.Stop(); if (!IsDisposed) Close(); };
+                        _closeHomeTimer.Start();
+                        return;
+                    }
+                }
                 e.Cancel = true;
                 _exiting = true;
+                try { _closeHomeTimer?.Stop(); _closeHomeTimer?.Dispose(); } catch { }
                 try { if (_compactVisible) _compact.HideCompact(); } catch { }
                 try { SaveCurrentPosition(true); } catch { }
                 try { SaveWindowPlacement(); } catch { }

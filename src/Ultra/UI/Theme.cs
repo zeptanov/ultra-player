@@ -370,6 +370,9 @@ namespace Ultra.UI
         public static void DrawText(Graphics g, string text, Font f, Color c, RectangleF r, StringFormat sf)
         {
             if (string.IsNullOrEmpty(text)) return;
+            // GDI+ throws ArgumentException when the layout rectangle has a negative size
+            // (e.g. a control repainted while collapsed/minimized): never pass one through.
+            if (r.Width <= 0f || r.Height <= 0f) return;
             g.DrawString(text, f, Brush(c), r, sf);
         }
 
@@ -462,6 +465,7 @@ namespace Ultra.UI
 
         public static void Draw(Graphics g, string glyph, Color color, RectangleF box, float sizePx, StringAlignment align = StringAlignment.Center)
         {
+            if (box.Width <= 0f || box.Height <= 0f) return;
             var sf = align == StringAlignment.Near ? SfLeft : align == StringAlignment.Far ? SfRight : SfCenter;
             g.DrawString(glyph, Get(sizePx), Ui.Brush(color), box, sf);
         }

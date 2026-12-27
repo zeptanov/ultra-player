@@ -15,11 +15,11 @@ namespace Ultra.Screens
         public readonly LinkEx BtnRecentHeader;
         private RectangleF _recentsArea;
         private int _recentHover = -1;
+        private bool _recentRemoveHot;
         private int _recentCount;
         public bool DropHighlight;
         public RecentEntry[] RecentItems;
         public event Action<RecentEntry> RecentClicked;
-        private readonly IconButton[] _recentRemove;
         private const int MaxRecent = 6;
 
         public HomeScreen(MainForm main)
@@ -34,15 +34,6 @@ namespace Ultra.Screens
             BtnFolder.Click += (s, e) => _main.ActOpenFolder();
             BtnUrl.Click += (s, e) => _main.ActOpenUrlDialog();
             Controls.Add(BtnOpen); Controls.Add(BtnFolder); Controls.Add(BtnUrl);
-            _recentRemove = new IconButton[MaxRecent];
-            for (int i = 0; i < MaxRecent; i++)
-            {
-                var rm = new IconButton { Glyph = Ico.Close, GlyphSize = 16f, Tooltip = "Убрать из недавнего", Visible = false, TabStop = false };
-                int idx = i;
-                rm.Click += (s, e) => { if (RecentItems != null && idx < RecentItems.Length) _main.ActRemoveRecent(RecentItems[idx]); };
-                Controls.Add(rm);
-                _recentRemove[i] = rm;
-            }
             BtnRecentHeader = new LinkEx { Text = "Очистить" };
             BtnRecentHeader.Click += (s, e) => _main.ActClearRecent();
             Controls.Add(BtnRecentHeader);
@@ -115,18 +106,15 @@ namespace Ultra.Screens
         public void UpdateLayout()
         {
             int cw = ContentWidth, cx = ContentX;
-            int y = RecentsTop + Ui.P(28);
-            for (int i = 0; i < MaxRecent; i++)
-            {
-                var rm = _recentRemove[i];
-                bool show = i < _recentCount && i == _recentHover;
-                rm.Visible = show;
-                if (i < _recentCount) rm.Bounds = new Rectangle(cx + cw - Ui.P(34), y + Ui.P(4), Ui.P(30), Ui.P(30));
-                y += Ui.P(40);
-            }
             BtnRecentHeader.Visible = _recentCount > 0;
             if (_recentCount > 0) BtnRecentHeader.Bounds = new Rectangle(cx + cw - Ui.P(84), RecentsTop, Ui.P(84), Ui.P(28));
             BtnOpen.TabStop = true; BtnFolder.TabStop = true; BtnUrl.TabStop = true;
+        }
+
+        private RectangleF RecentRemoveRect(int rowIndex)
+        {
+            int y = RecentsTop + Ui.P(28) + rowIndex * Ui.P(40);
+            return new RectangleF(ContentX + ContentWidth - Ui.P(36), y + Ui.P(4), Ui.P(30), Ui.P(30));
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -186,9 +174,17 @@ namespace Ultra.Screens
                     string glyph = it.IsOnline ? Ico.Link : (it.IsVideo ? Ico.Movie : Ico.MusicNote);
                     Ico.Draw(g, glyph, hover ? t.Accent : t.Text2, rx + Ui.P(12) + Ui.Pf(10), y + Ui.P(20), Ui.Pf(18));
                     var ft = Ui.Font(13.5f);
-                        Ui.DrawText(g, it.Title ?? it.Source, ft, t.Text, new RectangleF(rx + Ui.P(44), y + Ui.P(2), rw - Ui.P(130), Ui.P(20)), Ui.SfLeft);
+                        Ui.DrawText(g, it.Title ?? it.Source, ft, t.Text, new RectangleF(rx + Ui.P(44), y + Ui.P(2), Math.Max(10, rw - Ui.P(130)), Ui.P(20)), Ui.SfLeft);
                     var fs = Ui.Font(11.5f);
-                        Ui.DrawText(g, Fmt.Ago(it.Timestamp) + "  ·  " + (it.IsOnline ? HostOf(it.Source) : it.Source), fs, t.Text3, new RectangleF(rx + Ui.P(44), y + Ui.P(20), rw - Ui.P(80), Ui.P(16)), Ui.SfLeft);
+                        Ui.DrawText(g, Fmt.Ago(it.Timestamp) + "  ·  " + (it.IsOnline ? HostOf(it.Source) : it.Source), fs, t.Text3, new RectangleF(rx + Ui.P(44), y + Ui.P(20), Math.Max(10, rw - Ui.P(80)), Ui.P(16)), Ui.SfLeft);
+                    if (hover)
+                    {
+                        // Remove button is painted in place (no child windows toggled on hover → no flicker/lag).
+                        var rr = RecentRemoveRect(i);
+                        bool rh = _recentRemoveHot;
+                        if (rh) Ui.FillRound(g, Ui.WithAlpha(t.Text, t.Dark ? 26 : 18), rr, Ui.Pf(8));
+                        Ico.Draw(g, Ico.Close, rh ? t.Error : t.Text2, rr.X + rr.Width / 2f, rr.Y + rr.Height / 2f, Ui.Pf(16));
+                    }
                     y += Ui.P(40);
                 }
                 g.Clip = clip;
@@ -215,12 +211,6 @@ namespace Ultra.Screens
             if (h == _recentHover) return;
             int old = _recentHover;
             _recentHover = h;
-            for (int i = 0; i < MaxRecent; i++)
-            {
-                var rm = _recentRemove[i];
-                bool show = i < _recentCount && i == h;
-                if (rm.Visible != show) rm.Visible = show;
-            }
             InvalidateRecentRow(old);
             InvalidateRecentRow(h);
         }
@@ -236,17 +226,33 @@ namespace Ultra.Screens
         {
             int h = HitRecent(e.Location);
             if (h != _recentHover) SetRecentHover(h);
+            bool remHot = h >= 0 && RecentRemoveRect(h).Contains(e.Location);
+            if (remHot != _recentRemoveHot)
+            {
+                _recentRemoveHot = remHot;
+                InvalidateRecentRow(h);
+            }
             var cur = h >= 0 ? Cursors.Hand : Cursors.Default;
             if (Cursor != cur) Cursor = cur;
             base.OnMouseMove(e);
         }
-        protected override void OnMouseLeave(EventArgs e) { SetRecentHover(-1); base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (_recentRemoveHot) { _recentRemoveHot = false; InvalidateRecentRow(_recentHover); }
+            SetRecentHover(-1);
+            base.OnMouseLeave(e);
+        }
         protected override void OnMouseUp(MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Left)
             {
                 int h = HitRecent(e.Location);
-                if (h >= 0 && RecentItems != null && h < RecentItems.Length) { RecentClicked?.Invoke(RecentItems[h]); return; }
+                if (h >= 0 && RecentItems != null && h < RecentItems.Length)
+                {
+                    if (RecentRemoveRect(h).Contains(e.Location)) { _main.ActRemoveRecent(RecentItems[h]); return; }
+                    RecentClicked?.Invoke(RecentItems[h]);
+                    return;
+                }
             }
             else if (e.Button == MouseButtons.Right)
             {

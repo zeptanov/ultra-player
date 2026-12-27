@@ -19,12 +19,15 @@ namespace Ultra.Controls
         public bool AudioStyle;
         public bool Compact;          // narrow layout
         public bool ShowDownload, ShowShot;
+        private string _layoutSig = "";
+        private Color _surface = Color.FromArgb(0x10, 0x12, 0x17);
+        private int _lastCurSec = -1, _lastDurSec = -1;
 
         public ControlBar(MainForm main)
         {
             _main = main;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Color.FromArgb(0xCC, 0x12, 0x13, 0x16);
+            BackColor = _surface;
             TabStop = false;
 
             LblCur = MakeLabel(false);
@@ -49,7 +52,9 @@ namespace Ultra.Controls
             BtnMute = Make(Ico.VolumeUp, "Звук (M)", () => _main.ActToggleMute(), 23f);
             BtnSubs = Make(Ico.Subtitles, "Субтитры (V)", () => _main.ShowSubsMenu(BtnSubs), 22f);
             BtnAudio = Make(Ico.Audiotrack, "Аудиодорожка (B)", () => _main.ShowAudioMenu(BtnAudio), 22f);
-            BtnSpeed = Make(Ico.Speed, "Скорость ([ ])", () => _main.ShowSpeedMenu(BtnSpeed), 22f);
+            BtnSpeed = Make(Ico.Speed, "Скорость: ×1 · клавиши [ и ]", () => _main.ShowSpeedMenu(BtnSpeed), 22f);
+            BtnSpeed.Caption = "×1";
+            BtnSpeed.CaptionSize = 11.5f;
             BtnMore = Make(Ico.MoreVert, "Ещё (F1)", () => _main.ShowMoreMenu(BtnMore), 22f);
             BtnFull = Make(Ico.Fullscreen, "Во весь экран (F)", () => _main.ActFullscreenToggle(), 22f);
             BtnPip = Make(Ico.PictureInPicture, "Компактное окно (Ctrl+Shift+P)", () => _main.ActCompactToggle(), 22f);
@@ -122,11 +127,15 @@ namespace Ultra.Controls
         public void ApplyStyle()
         {
             var t = Theme.Current;
+            bool light = !t.Dark;
+            var all = new[] { BtnPlay, BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose };
             if (AudioStyle)
             {
-                BackColor = t.Surface;
+                // Audio bar is always a themed surface card.
+                _surface = t.Surface;
+                BackColor = _surface;
                 Color fg = t.Strofy ? t.Text2 : t.Text;
-                foreach (var b in new[] { BtnPlay, BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose })
+                foreach (var b in all)
                 {
                     b.ForeColorOverride = b.Primary ? t.OnAccent : fg;
                     b.ShowThemeAccent = true;
@@ -134,23 +143,43 @@ namespace Ultra.Controls
                 Seek.DarkSurface = false;
                 VolumeSlider.DarkSurface = false;
                 LblCur.ForeColor = t.Text2; LblDur.ForeColor = t.Text2;
-                var tf = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
-                LblCur.Font = tf; LblDur.Font = tf;
+            }
+            else if (light)
+            {
+                // Video overlay bar follows the light theme: surface card in the theme ink, not a dark slab.
+                _surface = t.Surface;
+                BackColor = _surface;
+                foreach (var b in all)
+                {
+                    b.ForeColorOverride = b.Primary ? t.OnAccent : t.Text;
+                    b.ShowThemeAccent = true;
+                }
+                Seek.DarkSurface = false;
+                VolumeSlider.DarkSurface = false;
+                LblCur.ForeColor = t.Text2; LblDur.ForeColor = t.Text2;
             }
             else
             {
-                BackColor = t.Strofy ? Color.FromArgb(0xF2, 0x0D, 0x0D, 0x0D) : Color.FromArgb(0xF0, 0x10, 0x12, 0x17);
-                foreach (var b in new[] { BtnPlay, BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose })
+                _surface = t.Strofy ? Color.FromArgb(0x0D, 0x0D, 0x0D) : Color.FromArgb(0x10, 0x12, 0x17);
+                BackColor = _surface;
+                Color fg = t.Strofy ? Color.FromArgb(0xE6, 0xEA, 0xF0) : Color.FromArgb(0xE6, 0xEA, 0xF0);
+                foreach (var b in all)
                 {
-                    b.ForeColorOverride = Color.FromArgb(0xE6, 0xEA, 0xF0);
+                    b.ForeColorOverride = b.Primary ? t.OnAccent : fg;
                     b.ShowThemeAccent = false;
                 }
                 Seek.DarkSurface = true;
                 VolumeSlider.DarkSurface = true;
                 LblCur.ForeColor = Color.FromArgb(0xE8, 0xEA, 0xEE); LblDur.ForeColor = Color.FromArgb(0xE8, 0xEA, 0xEE);
-                var tf2 = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
-                LblCur.Font = tf2; LblDur.Font = tf2;
             }
+            var tf = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
+            LblCur.Font = tf; LblDur.Font = tf;
+            // Sliders paint their own opaque background matching the bar: their repaint no longer
+            // triggers a transparent-child repaint cascade through the whole rounded bar.
+            Seek.OpaqueBack = _surface;
+            VolumeSlider.OpaqueBack = _surface;
+            Seek.Invalidate(); VolumeSlider.Invalidate();
+            _layoutSig = "";
             UpdateRegion();
             RefreshButtons();
         }
@@ -211,7 +240,7 @@ namespace Ultra.Controls
             Place(BtnMore, true);
             Place(BtnShot, ShowShot && !narrow);
             Place(BtnDownload, ShowDownload && _main.CurrentIsOnline && !narrow);
-            Place(BtnSpeed, !narrow || audio);
+            Place(BtnSpeed, !narrow || audio, Ui.P(46)); // caption "×1.5" needs a little more room than a glyph
             Place(BtnSubs, !audio && !narrow);
             Place(BtnAudio, !audio && !narrow);
             // Volume cluster
@@ -310,6 +339,7 @@ namespace Ultra.Controls
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+            _layoutSig = "";
             UpdateRegion();
             LayoutControls();
         }
@@ -327,7 +357,11 @@ namespace Ultra.Controls
             {
                 float rad = Theme.Current != null && Theme.Current.Strofy ? Ui.Pf(10) : Ui.Pf(AudioStyle ? 18 : 20);
                 using (var p = Ui.Round(new RectangleF(0, 0, Width, Height), rad))
+                {
+                    var oldRgn = Region;
                     Region = new Region(p);
+                    oldRgn?.Dispose();
+                }
             }
             catch { }
         }
@@ -340,9 +374,20 @@ namespace Ultra.Controls
 
         public void SetTime(double t, double d)
         {
-            string cur = Fmt.Time(t), dur = d > 0 ? Fmt.Time(d) : "--:--";
-            if (LblCur.Text != cur) LblCur.Text = cur;
-            if (LblDur.Text != dur) LblDur.Text = dur;
+            int cs = (int)t;
+            if (cs != _lastCurSec)
+            {
+                _lastCurSec = cs;
+                string cur = Fmt.Time(t);
+                if (LblCur.Text != cur) LblCur.Text = cur;
+            }
+            int ds = d > 0 ? (int)d : -1;
+            if (ds != _lastDurSec)
+            {
+                _lastDurSec = ds;
+                string dur = d > 0 ? Fmt.Time(d) : "--:--";
+                if (LblDur.Text != dur) LblDur.Text = dur;
+            }
             double pct = d > 0 ? Math.Min(100, Math.Max(0, t / d * 100)) : 0;
             if (!Seek.Dragging) Seek.SetValue(pct);
             Seek.Secondary = _main.BufferedPercent;
@@ -366,7 +411,8 @@ namespace Ultra.Controls
             BtnSubs.SetGlyph(_main.SubtitlesOn ? Ico.Subtitles : Ico.SubtitlesOff);
             BtnSubs.EnabledVisual = _main.HasSubtitleTracks || !idle;
             BtnSpeed.SetActive(Math.Abs(speed - 1.0) > 0.01);
-            BtnSpeed.SetGlyph(speed >= 1.5 ? Ico.SlowMotion : Ico.Speed);
+            string spTxt = speed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            BtnSpeed.SetCaption("×" + spTxt, "Скорость: ×" + spTxt + " · клавиши [ и ]");
             BtnFull.SetGlyph(_main.IsFullscreen ? Ico.FullscreenExit : Ico.Fullscreen);
             BtnPip.SetActive(_main.IsCompactMode);
             BtnList.SetActive(_main.PlaylistVisible);
@@ -379,8 +425,15 @@ namespace Ultra.Controls
             BtnNext.EnabledVisual = _main.CanNext || _main.PlaylistCount > 1;
             BtnPrev.EnabledVisual = _main.CanPrev || _main.PlaylistCount > 1;
             BtnPip.SetGlyph(_main.IsCompactMode ? Ico.Restore : Ico.PictureInPicture);
-            LayoutControls();
-            Invalidate();
+            // Re-layout only when something that affects geometry actually changed: a full
+            // LayoutControls() on every state tick made the bar visibly jitter.
+            string sig = Width + "x" + Height + "|" + _main.PlaylistCount + "|" + (_main.CanPrev ? 1 : 0) + (_main.CanNext ? 1 : 0)
+                         + "|" + (ShowShot ? 1 : 0) + "|" + (ShowDownload && _main.CurrentIsOnline ? 1 : 0) + "|" + (Compact ? 1 : 0) + "|" + (AudioStyle ? 1 : 0);
+            if (sig != _layoutSig)
+            {
+                _layoutSig = sig;
+                LayoutControls();
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -389,32 +442,24 @@ namespace Ultra.Controls
             Ui.HighQuality(g);
             var t = Theme.Current;
             var full = new RectangleF(0, 0, Width, Height);
-            if (t.Strofy)
+            float rad = Ui.Pf(t.Strofy ? 10 : (AudioStyle ? 18 : 20));
+            if (AudioStyle || !t.Dark)
             {
-                // «Строфы」: minimal 10px-radius card (audio) or flat dark pill on video (1px hairline).
-                if (AudioStyle)
-                {
-                    Ui.FillRound(g, t.Surface, full, Ui.Pf(10));
-                    Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(10), 1f);
-                }
-                else
-                {
-                    Ui.FillRound(g, Color.FromArgb(0xF2, 0x0D, 0x0D, 0x0D), full, Ui.Pf(10));
-                    Ui.StrokeRound(g, Color.FromArgb(40, 255, 255, 255), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(10), 1f);
-                }
+                // Themed surface card: audio bar always; video bar too when the light theme is active.
+                Ui.FillRound(g, t.Surface, full, rad);
+                Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), rad, 1f);
                 return;
             }
-            if (AudioStyle)
+            if (t.Strofy)
             {
-                Ui.FillRound(g, t.Surface, full, Ui.Pf(18));
-                Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(18), 1f);
+                // «Строфы» dark: flat ink pill on video (1px hairline).
+                Ui.FillRound(g, Color.FromArgb(0xF2, 0x0D, 0x0D, 0x0D), full, rad);
+                Ui.StrokeRound(g, Color.FromArgb(40, 255, 255, 255), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), rad, 1f);
+                return;
             }
-            else
-            {
-                // Floating glass pill: soft dark translucent surface + hairline light border.
-                Ui.FillRound(g, Color.FromArgb(0xF0, 0x10, 0x12, 0x17), full, Ui.Pf(20));
-                Ui.StrokeRound(g, Color.FromArgb(30, 255, 255, 255), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(20), 1f);
-            }
+            // Ultra dark: floating glass pill: soft dark translucent surface + hairline light border.
+            Ui.FillRound(g, Color.FromArgb(0xF0, 0x10, 0x12, 0x17), full, rad);
+            Ui.StrokeRound(g, Color.FromArgb(30, 255, 255, 255), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), rad, 1f);
         }
     }
 }

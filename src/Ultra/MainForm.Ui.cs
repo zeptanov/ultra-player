@@ -18,6 +18,7 @@ namespace Ultra.Controls
     {
         private bool _compactVisible;
         private DateTime _lastDropAt = DateTime.MinValue;
+        private SpeedPopup _speedPopup;
 
         // ================= Panels =================
         public void TogglePlaylist(bool? force = null)
@@ -317,30 +318,43 @@ namespace Ultra.Controls
 
         public void ShowSpeedMenu(Control anchor)
         {
-            double[] speeds = { 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0 };
-            var entries = new List<MenuEntry>();
-            foreach (var sp in speeds)
+            if (!_ready || Player == null) return;
+            if (_speedPopup != null && !_speedPopup.IsDisposed) { _speedPopup.Close(); _speedPopup = null; return; }
+            TipWindow.HideTip();
+            var popup = new SpeedPopup(this, Player.Speed);
+            _speedPopup = popup;
+            popup.FormClosed += (s, e) => { if (_speedPopup == popup) _speedPopup = null; };
+            popup.ShowAbove(this, anchor.RectangleToScreen(anchor.ClientRectangle));
+        }
+
+        /// <summary>Applies a speed chosen in the speed popup (slider drag = live, commit = persist).</summary>
+        public void ApplySpeedFromPopup(double v, bool commit)
+        {
+            if (!_ready || Player == null) return;
+            double sp = Math.Round(Math.Max(0.25, Math.Min(4.0, v)), 2);
+            Player.SetSpeed(sp);
+            _lastSpeed = sp;
+            if (commit)
             {
-                double v = sp;
-                entries.Add(new MenuEntry
-                {
-                    Text = sp == 1.0 ? "Обычная (1×)" : sp.ToString("0.##", CultureInfo.InvariantCulture) + "×",
-                    Checked = Math.Abs(Player.Speed - sp) < 0.01,
-                    Click = () => SetSpeedUser(v)
-                });
+                S.Speed = sp;
+                _saveTimer.Stop(); _saveTimer.Start();
             }
-            MenuPopup.Show(this, entries, MenuPointAbove(anchor, false), false);
+            _videoBar.RefreshButtons();
+            _audioBar.RefreshButtons();
         }
 
         private void SetSpeedUser(double v)
         {
             if (!_ready) return;
-            Player.SetSpeed(v);
-            S.Speed = v;
+            double sp = Math.Round(Math.Max(0.1, Math.Min(4.0, v)), 2);
+            Player.SetSpeed(sp);
+            S.Speed = sp;
+            _lastSpeed = sp;
             _saveTimer.Stop(); _saveTimer.Start();
-            Toast(v == 1.0 ? "Обычная скорость" : "Скорость " + v.ToString("0.##", CultureInfo.InvariantCulture) + "×", 1300, true);
+            Toast(sp == 1.0 ? "Обычная скорость" : "Скорость " + sp.ToString("0.##", CultureInfo.InvariantCulture) + "×", 1300, true);
             _videoBar.RefreshButtons();
             _audioBar.RefreshButtons();
+            if (_speedPopup != null && !_speedPopup.IsDisposed) _speedPopup.SyncSpeed(sp);
         }
 
         public void ShowMoreMenu(Control anchor)

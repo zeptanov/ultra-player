@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Ultra.UI;
 
@@ -23,6 +24,8 @@ namespace Ultra.Controls
         public Color? ForeColorOverride;
         public new string Text;       // optional label beside glyph
         public bool ShowBg = true;
+        public string Caption;        // text drawn instead of the glyph (e.g. "×1.5" on the speed button)
+        public float CaptionSize = 11.5f;
         private bool _hover, _down;
         private float _anim;          // 0..1 hover/press fill
 
@@ -40,6 +43,15 @@ namespace Ultra.Controls
             Glyph = glyph;
             if (tooltip != null) Tooltip = tooltip;
             Invalidate();
+        }
+
+        /// <summary>Shows a short text (e.g. "×1.5") in place of the glyph.</summary>
+        public void SetCaption(string caption, string tooltip = null)
+        {
+            bool changed = Caption != caption;
+            Caption = caption;
+            if (tooltip != null && Tooltip != tooltip) { Tooltip = tooltip; changed = true; }
+            if (changed) Invalidate();
         }
 
         public void SetActive(bool v) { if (Active != v) { Active = v; Invalidate(); } }
@@ -129,6 +141,11 @@ namespace Ultra.Controls
                 }
                 g.DrawString(Text, f, Ui.Brush(fg), textRect, Ui.SfLeft);
             }
+            else if (!string.IsNullOrEmpty(Caption))
+            {
+                var cf = Ui.Font(CaptionSize, FontStyle.Bold);
+                Ui.DrawText(g, Caption, cf, fg, new RectangleF(0, 0, w, h), Ui.SfCenter);
+            }
             else
             {
                 Ico.Draw(g, Glyph ?? "", fg, w / 2f, h / 2f + 0.5f, GlyphSize);
@@ -153,6 +170,7 @@ namespace Ultra.Controls
         public float TopPad;            // reserved area at the top (e.g. for the hover time bubble)
         public bool ShowTimeBubble;     // render the hover preview pill inside this control (on top of the track)
         public Func<double, string> BubbleText; // fraction (0..1) → label; default is time in seconds
+        public Color? OpaqueBack;       // when set, paints this colour itself instead of transparent parent cascade
         public event Action<double> ValueChangedWhileDragging;
         public event Action<double> ValueCommitted;
         public event Action<double> HoverChanged;
@@ -171,6 +189,12 @@ namespace Ultra.Controls
 
         public double Fraction => Max > 0 ? Math.Max(0, Math.Min(1, Value / Max)) : 0;
         public bool Dragging => _dragging;
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (OpaqueBack.HasValue) { e.Graphics.Clear(OpaqueBack.Value); return; }
+            base.OnPaintBackground(e);
+        }
 
         public void SetValue(double v, bool fromUserDrag = false)
         {
@@ -593,23 +617,186 @@ namespace Ultra.Controls
         }
     }
 
-    /// <summary>Flicker-free scrollable vertical list panel.</summary>
-    internal sealed class ScrollPanel : ScrollableControl
+    /// <summary>Custom scroll viewport: a single inner content panel moved natively on scroll (no
+    /// WinForms AutoScroll blitting → no ghosting, no lag) and a slim themed scrollbar painted in
+    /// the right gutter and draggable with the mouse.</summary>
+    internal sealed class ScrollPanel : Control
     {
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+        private const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+
+        private sealed class ContentPanel : Panel
+        {
+            public ContentPanel()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            }
+        }
+
+        /// <summary>Container for the panel's controls. Add controls here, not to the ScrollPanel itself.</summary>
+        public readonly Panel Content;
+        private int _contentHeight;
+        private int _scroll;
+        private double _wheelAcc;
+        private bool _thumbHot, _dragging;
+        private float _grabOffset;
+        private int _dragThumbH;
+
+        public int Gutter => Ui.P(12);
+        public int ViewportWidth => Math.Max(0, ClientSize.Width - Gutter);
+        public int ScrollOffset => _scroll;
+        public int MaxScroll => Math.Max(0, _contentHeight - ClientSize.Height);
+
         public ScrollPanel()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
-            AutoScroll = true;
-            BackColor = Color.Transparent;
+            BackColor = Theme.Current != null ? Theme.Current.Surface : SystemColors.Control;
+            TabStop = false;
+            Content = new ContentPanel { Location = new Point(0, 0), BackColor = BackColor };
+            Controls.Add(Content);
+        }
+
+        protected override void OnBackColorChanged(EventArgs e)
+        {
+            base.OnBackColorChanged(e);
+            if (Content != null && Content.BackColor != BackColor) Content.BackColor = BackColor;
+            Invalidate();
+        }
+
+        /// <summary>Sets the total content height (in pixels) and clamps the scroll position.</summary>
+        public void SetContentHeight(int h)
+        {
+            _contentHeight = Math.Max(0, h);
+            if (_scroll > MaxScroll) _scroll = MaxScroll;
+            ApplyLayout();
+            InvalidateBar();
+        }
+
+        public void ScrollTo(int y)
+        {
+            int ns = Math.Max(0, Math.Min(MaxScroll, y));
+            if (ns == _scroll) return;
+            _scroll = ns;
+            ApplyLayout();
+            InvalidateBar();
+        }
+
+        public void ScrollBy(int dy) => ScrollTo(_scroll + dy);
+
+        private void ApplyLayout()
+        {
+            if (Content == null || IsDisposed) return;
+            int w = Math.Max(1, ViewportWidth), h = Math.Max(1, Math.Max(_contentHeight, ClientSize.Height));
+            if (Content.IsHandleCreated && IsHandleCreated)
+                SetWindowPos(Content.Handle, IntPtr.Zero, 0, -_scroll, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            else
+                Content.SetBounds(0, -_scroll, w, h);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ApplyLayout();
+            Invalidate();
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            var c = BackColor.A < 255 ? Theme.Current.Surface : BackColor;
+            var t = Theme.Current;
+            var c = BackColor.A < 255 && t != null ? t.Surface : BackColor;
             e.Graphics.Clear(c);
         }
 
-        private double _wheelAcc;
+        private void InvalidateBar() => Invalidate(new Rectangle(Math.Max(0, Width - Gutter), 0, Gutter, Height));
+
+        private void ScrollbarMetrics(out float trackX, out float trackY, out float trackW, out float trackH, out float thumbY, out float thumbH)
+        {
+            trackX = Width - Ui.P(8);
+            trackY = Ui.P(6);
+            trackW = Ui.P(4);
+            trackH = Math.Max(1, Height - Ui.P(12));
+            int max = MaxScroll;
+            thumbH = max <= 0 ? 0 : Math.Max(Ui.P(36), trackH * Math.Min(1f, (float)ClientSize.Height / Math.Max(1, _contentHeight)));
+            if (thumbH > trackH) thumbH = trackH;
+            thumbY = max <= 0 ? 0 : trackY + (trackH - thumbH) * (_scroll / (float)max);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (MaxScroll <= 0) return;
+            var t = Theme.Current;
+            if (t == null) return;
+            var g = e.Graphics;
+            Ui.HighQuality(g);
+            ScrollbarMetrics(out float x, out _, out float w, out _, out float ty, out float th);
+            int alpha = _dragging ? 200 : (_thumbHot ? 150 : 85);
+            Ui.FillRound(g, Ui.WithAlpha(t.Text2, alpha), new RectangleF(x, ty, w, th), w / 2f);
+        }
+
+        private bool InGutter(Point p) => p.X >= Width - Gutter;
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (_dragging)
+            {
+                float rel = (e.Y - _grabOffset - Ui.P(6)) / Math.Max(1f, (Height - Ui.P(12)) - _dragThumbH);
+                ScrollTo((int)Math.Round(rel * MaxScroll));
+                return;
+            }
+            bool hot = false;
+            if (MaxScroll > 0 && InGutter(e.Location))
+            {
+                ScrollbarMetrics(out _, out _, out _, out _, out float ty, out float th);
+                hot = e.Y >= ty - Ui.P(2) && e.Y <= ty + th + Ui.P(2);
+            }
+            if (hot != _thumbHot)
+            {
+                _thumbHot = hot;
+                Cursor = hot ? Cursors.Hand : Cursors.Default;
+                InvalidateBar();
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (!_dragging && _thumbHot) { _thumbHot = false; Cursor = Cursors.Default; InvalidateBar(); }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && MaxScroll > 0 && InGutter(e.Location))
+            {
+                ScrollbarMetrics(out _, out _, out _, out float trackH, out float ty, out float th);
+                if (e.Y >= ty && e.Y <= ty + th)
+                {
+                    _grabOffset = e.Y - ty;
+                }
+                else
+                {
+                    float rel = (e.Y - Ui.P(6) - th / 2f) / Math.Max(1f, trackH - th);
+                    ScrollTo((int)Math.Round(rel * MaxScroll));
+                    _grabOffset = th / 2f;
+                }
+                _dragging = true; _dragThumbH = (int)th;
+                Capture = true;
+                InvalidateBar();
+                return;
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (_dragging && e.Button == MouseButtons.Left)
+            {
+                _dragging = false; Capture = false; InvalidateBar();
+            }
+            base.OnMouseUp(e);
+        }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
@@ -618,41 +805,42 @@ namespace Ultra.Controls
             if (h != null) h.Handled = true;
         }
 
-        /// <summary>Applies a raw WM_MOUSEWHEEL delta (120 units = one notch).</summary>
+        /// <summary>Applies a raw WM_MOUSEWHEEL delta (120 units = one notch; fractional for precision wheels).</summary>
         public void HandleWheelDelta(int delta)
         {
-            if (delta == 0) return;
-            // Scale by the actual wheel delta: fast spins arrive as large multiples of 120,
-            // precision touchpads and smooth-scroll drivers send a burst of small deltas —
-            // accumulate both so one notch always equals the same travel.
+            if (delta == 0 || MaxScroll <= 0) return;
             _wheelAcc += delta / 120.0 * Ui.P(72);
             int d = (int)Math.Truncate(_wheelAcc);
             if (d != 0) { _wheelAcc -= d; ScrollBy(-d); }
         }
-
-        /// <summary>Scrolls by delta pixels and forces a clean repaint of the uncovered strip.</summary>
-        public void ScrollBy(int delta)
-        {
-            int max = Math.Max(0, AutoScrollMinSize.Height - ClientSize.Height);
-            if (max <= 0) return;
-            int cur = -AutoScrollPosition.Y;
-            int y = Math.Max(0, Math.Min(max, cur + delta));
-            if (y == cur) return;
-            // AutoScrollPosition scrolls natively; one full invalidation repaints the uncovered strip.
-            // No synchronous Update() here: smooth-scroll drivers deliver a burst of micro-deltas,
-            // and forcing a paint per message would defeat their smoothness.
-            AutoScrollPosition = new Point(0, y);
-            Invalidate(true);
-        }
     }
 
-    /// <summary>A modern tooltip / small floating label drawn by the app (no native balloon).</summary>
+    /// <summary>A modern tooltip / small floating label drawn by the app (no native balloon).
+    /// Shown after a short hover delay so sweeping across buttons creates no window churn.</summary>
     internal sealed class TipWindow : Form
     {
+        private const int ShowDelayMs = 320;
         private static TipWindow _instance;
+        private static readonly Timer ShowTimer = new Timer { Interval = ShowDelayMs };
+        private static string _pendingText;
+        private static Rectangle _pendingAnchor;
+        private static bool _pendingBelow;
+        private static Graphics _measure;
+        static TipWindow()
+        {
+            ShowTimer.Tick += (s, e) =>
+            {
+                ShowTimer.Stop();
+                if (_pendingText != null) ShowNow(_pendingText, _pendingAnchor, _pendingBelow);
+            };
+        }
         public string TipText = "";
         private Timer _hideTimer;
         private bool _smallPill;
+        private string _measuredText;
+        private int _measuredW, _measuredH;
+        private float _regionRad = -1f;
+        private int _regionW, _regionH;
         private TipWindow()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -664,22 +852,40 @@ namespace Ultra.Controls
             _hideTimer = new Timer { Interval = 6000 };
             _hideTimer.Tick += (s, e) => { _hideTimer.Stop(); Hide(); };
         }
-        /// <summary>Shows tooltip above (or below) the screen-space anchor rectangle. Click-through and non-activating.</summary>
+        private static int MeasureW(string text)
+        {
+            if (_measure == null)
+            {
+                var bmp = new Bitmap(1, 1);
+                _measure = Graphics.FromImage(bmp);
+            }
+            var sz = _measure.MeasureString(text, Ui.Font(12f), 1000, Ui.SfLeft);
+            return (int)Math.Ceiling(sz.Width) + Ui.P(18);
+        }
+        /// <summary>Schedules a tooltip above (or below) the screen-space anchor rectangle. Click-through and non-activating.</summary>
         public static void ShowAt(string text, Rectangle screenAnchor, bool belowIfNoSpace = true)
         {
             if (string.IsNullOrEmpty(text)) { HideTip(); return; }
+            if (_instance != null && !_instance.IsDisposed && _instance.Visible && _instance.TipText == text && _instance._smallPill) return;
+            _pendingText = text; _pendingAnchor = screenAnchor; _pendingBelow = belowIfNoSpace;
+            ShowTimer.Stop(); ShowTimer.Start();
+        }
+        private static void ShowNow(string text, Rectangle screenAnchor, bool belowIfNoSpace)
+        {
+            _pendingText = null;
+            if (string.IsNullOrEmpty(text)) return;
             if (_instance == null || _instance.IsDisposed) _instance = new TipWindow();
             var tip = _instance;
-            if (tip.TipText == text && tip.Visible && tip._smallPill) { tip.Invalidate(); return; }
+            if (tip.TipText == text && tip.Visible && tip._smallPill) return;
             tip.TipText = text;
             tip._smallPill = true;
-            var f = Ui.Font(12f);
-            int w, h;
-            using (var g = Graphics.FromHwnd(IntPtr.Zero))
+            if (tip._measuredText != text)
             {
-                var sz = g.MeasureString(text, f, 1000, Ui.SfLeft);
-                w = (int)Math.Ceiling(sz.Width) + Ui.P(18); h = Ui.P(26);
+                tip._measuredText = text;
+                tip._measuredW = MeasureW(text);
+                tip._measuredH = Ui.P(26);
             }
+            int w = tip._measuredW, h = tip._measuredH;
             var scr = Screen.FromRectangle(screenAnchor).WorkingArea;
             int x = screenAnchor.Left + screenAnchor.Width / 2 - w / 2;
             int y = screenAnchor.Top - h - Ui.P(8);
@@ -689,13 +895,28 @@ namespace Ultra.Controls
             var nb = new Rectangle(x, y, w, h);
             if (tip.Bounds != nb) tip.Bounds = nb;
             float regionRad = Theme.Current != null && Theme.Current.Strofy ? Ui.Pf(8) : tip.Height / 2f;
-            using (var p = Ui.Round(new RectangleF(0, 0, tip.Width, tip.Height), regionRad)) tip.Region = new Region(p);
+            if (tip._regionRad != regionRad || tip._regionW != tip.Width || tip._regionH != tip.Height)
+            {
+                using (var p = Ui.Round(new RectangleF(0, 0, tip.Width, tip.Height), regionRad))
+                {
+                    var old = tip.Region;
+                    tip.Region = new Region(p);
+                    old?.Dispose();
+                }
+                tip._regionRad = regionRad; tip._regionW = tip.Width; tip._regionH = tip.Height;
+            }
             tip.Invalidate();
-            if (!tip.Visible) tip.Show();
-            tip.BringToFront();
+            bool was = tip.Visible;
+            if (!was) tip.Show();
+            if (!was) tip.BringToFront();
             tip._hideTimer.Stop(); tip._hideTimer.Start();
         }
-        public static void HideTip() { try { if (_instance != null && !_instance.IsDisposed) { _instance._hideTimer?.Stop(); _instance.Hide(); _instance._smallPill = false; } } catch { } }
+        public static void HideTip()
+        {
+            _pendingText = null;
+            try { ShowTimer.Stop(); } catch { }
+            try { if (_instance != null && !_instance.IsDisposed) { _instance._hideTimer?.Stop(); if (_instance.Visible) _instance.Hide(); _instance._smallPill = false; } } catch { }
+        }
         protected override bool ShowWithoutActivation => true;
         protected override CreateParams CreateParams
         {

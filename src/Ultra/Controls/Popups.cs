@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Ultra.Core;
@@ -349,6 +350,199 @@ namespace Ultra.Controls
             Ui.FillRound(g, t.Dark ? Color.FromArgb(0xF2, 0x24, 0x27, 0x2F) : Color.FromArgb(0xF2, 0x1F, 0x22, 0x28), full, Height / 2f);
             Ui.StrokeRound(g, t.Dark ? Color.FromArgb(0x44, 0x49, 0x54) : Color.FromArgb(0x30, 0x33, 0x3A), new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Height / 2f, 1f);
             g.DrawString(_text, Ui.Font(13f), Ui.Brush(Color.FromArgb(0xF2, 0xF3, 0xF5)), ClientRectangle, Ui.SfCenter);
+        }
+    }
+
+    /// <summary>Speed selector popup: a horizontal slider with live preview plus the usual preset
+    /// chips (0.5×, 0.75×, 1×, 1.25×, 1.5×, 2×) under it.</summary>
+    internal sealed class SpeedPopup : Form
+    {
+        private const double MinSpeed = 0.25, MaxSpeed = 4.0;
+        private static readonly double[] Presets = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 };
+        private readonly MainForm _main;
+        private readonly Slider _slider;
+        private readonly int _pad, _headerH;
+        private readonly RectangleF[] _chips;
+        private double _speed;
+        private int _hotChip = -1;
+
+        public SpeedPopup(MainForm main, double speed)
+        {
+            _main = main;
+            _speed = speed;
+            var t = Theme.Current;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+            KeyPreview = true;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = t.Strofy ? t.Surface : (t.Dark ? Color.FromArgb(0x20, 0x23, 0x29) : Color.White);
+            _pad = Ui.P(16);
+            _headerH = Ui.P(22);
+            int gap1 = Ui.P(10), gap2 = Ui.P(14), chipH = Ui.P(30), chipGap = Ui.P(6), sliderH = Ui.P(30);
+            int W = Ui.P(304);
+            int H = _pad + _headerH + gap1 + sliderH + gap2 + chipH + _pad;
+            ClientSize = new Size(W, H);
+            _slider = new Slider
+            {
+                Max = 100, Value = SpeedToFrac(speed) * 100, Height = sliderH, DarkSurface = false,
+                ThumbRadius = Ui.Pf(7), TrackHeight = Ui.Pf(4), ShowThumb = true, TabStop = true,
+                OpaqueBack = BackColor, TopPad = 0
+            };
+            _slider.Bounds = new Rectangle(_pad, _pad + _headerH + gap1, W - 2 * _pad, sliderH);
+            _slider.ValueChangedWhileDragging += v => Apply(FracToSpeed(v / 100.0), false);
+            _slider.ValueCommitted += v => Apply(FracToSpeed(v / 100.0), true);
+            Controls.Add(_slider);
+            int n = Presets.Length;
+            float cw = (W - 2 * _pad - (n - 1) * chipGap) / (float)n;
+            float cy = _pad + _headerH + gap1 + sliderH + gap2;
+            _chips = new RectangleF[n];
+            for (int i = 0; i < n; i++) _chips[i] = new RectangleF(_pad + i * (cw + chipGap), cy, cw, chipH);
+            Deactivate += (s, e) => { if (!IsDisposed) Close(); };
+        }
+
+        private static double SpeedToFrac(double s)
+        {
+            s = Math.Max(MinSpeed, Math.Min(MaxSpeed, s));
+            return Math.Log(s / MinSpeed) / Math.Log(MaxSpeed / MinSpeed);
+        }
+        private static double FracToSpeed(double f)
+        {
+            f = Math.Max(0, Math.Min(1, f));
+            double raw = MinSpeed * Math.Pow(MaxSpeed / MinSpeed, f);
+            double snapped = Math.Round(raw / 0.05) * 0.05;
+            if (Math.Abs(raw - 1.0) < 0.03) snapped = 1.0;
+            return Math.Max(MinSpeed, Math.Min(MaxSpeed, Math.Round(snapped, 2)));
+        }
+        private static string SpeedText(double s) => "×" + s.ToString("0.##", CultureInfo.InvariantCulture);
+
+        public void ShowAbove(Form owner, Rectangle anchorScreen)
+        {
+            var scr = Screen.FromRectangle(anchorScreen).WorkingArea;
+            int x = anchorScreen.Left + anchorScreen.Width / 2 - Width / 2;
+            int y = anchorScreen.Top - Height - Ui.P(8);
+            if (x < scr.Left + 4) x = scr.Left + 4;
+            if (x + Width > scr.Right - 4) x = scr.Right - Width - 4;
+            if (y < scr.Top + 4) y = anchorScreen.Bottom + Ui.P(8);
+            Bounds = new Rectangle(x, y, Width, Height);
+            float rad = Ui.Pf(Theme.Current != null && Theme.Current.Strofy ? 10 : 13);
+            try
+            {
+                using (var p = Ui.Round(new RectangleF(0, 0, Width, Height), rad))
+                {
+                    var old = Region;
+                    Region = new Region(p);
+                    old?.Dispose();
+                }
+            }
+            catch { }
+            if (owner != null && owner.Visible) Show(owner); else Show();
+            Activate();
+        }
+
+        protected override void OnShown(EventArgs e) { base.OnShown(e); try { _slider.Focus(); } catch { } }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void Apply(double v, bool commit)
+        {
+            _speed = v;
+            _main.ApplySpeedFromPopup(v, commit);
+            Invalidate();
+        }
+
+        /// <summary>Reflects an external speed change (keyboard shortcuts) without re-entering apply.</summary>
+        public void SyncSpeed(double s)
+        {
+            _speed = s;
+            if (!_slider.Dragging) _slider.SetValue(SpeedToFrac(s) * 100);
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int hot = -1;
+            for (int i = 0; i < _chips.Length; i++) if (_chips[i].Contains(e.Location)) { hot = i; break; }
+            if (hot != _hotChip) { _hotChip = hot; Cursor = hot >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (_hotChip != -1) { _hotChip = -1; Cursor = Cursors.Default; Invalidate(); }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                for (int i = 0; i < _chips.Length; i++)
+                {
+                    if (_chips[i].Contains(e.Location))
+                    {
+                        double v = Presets[i];
+                        _speed = v;
+                        _slider.SetValue(SpeedToFrac(v) * 100);
+                        _main.ApplySpeedFromPopup(v, true);
+                        Invalidate();
+                        return;
+                    }
+                }
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Ui.HighQuality(g);
+            var t = Theme.Current;
+            var full = new RectangleF(0, 0, Width, Height);
+            if (t.Strofy)
+            {
+                Ui.FillRound(g, t.Surface, full, Ui.Pf(10));
+                Ui.StrokeRound(g, t.Border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(10), 1f);
+            }
+            else
+            {
+                Color bg = t.Dark ? Color.FromArgb(0xF6, 0x20, 0x23, 0x29) : Color.FromArgb(0xFC, 0xFF, 0xFF, 0xFF);
+                Color border = t.Dark ? Color.FromArgb(0x40, 0x44, 0x4D) : Color.FromArgb(0xDD, 0xE0, 0xE4);
+                Ui.FillRound(g, bg, full, Ui.Pf(13));
+                Ui.StrokeRound(g, border, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(13), 1f);
+            }
+            bool atOne = Math.Abs(_speed - 1.0) < 0.005;
+            if (t.Strofy)
+                Ui.DrawText(g, "СКОРОСТЬ", Ui.Mono(10f, FontStyle.Bold), t.Text3, new RectangleF(_pad, _pad, Width / 2, _headerH), Ui.SfLeft);
+            else
+                Ui.DrawText(g, "Скорость", Ui.Font(13f), t.Text2, new RectangleF(_pad, _pad, Width / 2, _headerH), Ui.SfLeft);
+            Ui.DrawText(g, SpeedText(_speed), Ui.Font(14f, FontStyle.Bold), atOne ? t.Text : t.Accent, new RectangleF(Width / 2, _pad, Width / 2 - _pad, _headerH), Ui.SfRight);
+            float chipRad = Ui.Pf(t.Strofy ? 6 : 15);
+            for (int i = 0; i < _chips.Length; i++)
+            {
+                var r = _chips[i];
+                bool sel = Math.Abs(_speed - Presets[i]) < 0.015;
+                bool hot = i == _hotChip;
+                if (sel)
+                {
+                    Ui.FillRound(g, t.Accent, r, chipRad);
+                }
+                else
+                {
+                    if (hot) Ui.FillRound(g, t.SurfaceHi, r, chipRad);
+                    if (t.Strofy)
+                        Ui.StrokeRound(g, hot ? t.Text2 : t.Border, new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), chipRad, 1f);
+                }
+                Color fg = sel ? t.OnAccent : (hot ? t.Text : t.Text2);
+                string label = Presets[i] == 1.0 ? "1×" : Presets[i].ToString("0.##", CultureInfo.InvariantCulture) + "×";
+                Ui.DrawText(g, label, Ui.Font(t.Strofy ? 11f : 11.5f, FontStyle.Bold), fg, r, Ui.SfCenter);
+            }
         }
     }
 }

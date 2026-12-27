@@ -321,9 +321,18 @@ namespace Ultra.Core
 
         public List<string> BuildBaseArgs()
         {
-            var args = new List<string> { "-J", "--no-playlist", "--no-warnings", "--no-progress", "--skip-download", "--no-call-home", "--no-color", "--geo-bypass" };
-            if (!string.IsNullOrEmpty(FfmpegPath)) args.Add("--ffmpeg-location"); if (!string.IsNullOrEmpty(FfmpegPath)) args.Add(FfmpegPath);
+            var args = new List<string> { "-J", "--no-playlist", "--no-warnings", "--no-progress", "--skip-download", "--no-color", "--geo-bypass" };
+            if (!string.IsNullOrEmpty(FfmpegPath)) { args.Add("--ffmpeg-location"); args.Add(FfmpegPath); }
             return args;
+        }
+
+        /// <summary>JavaScriptSerializer deserializes JSON arrays as object[], older callers passed ArrayList —
+        /// accept every list-like shape so format lists and playlist entries are never skipped.</summary>
+        private static List<object> AsList(object o)
+        {
+            if (o is object[] arr) return new List<object>(arr);
+            if (o is System.Collections.ArrayList al) { var l = new List<object>(al.Count); foreach (var x in al) l.Add(x); return l; }
+            return null;
         }
 
         public StreamInfo Extract(string url, string quality, string cookiesBrowser, IList<string> extraArgs, CancellationToken ct, Action<string> onProgress)
@@ -351,7 +360,7 @@ namespace Ultra.Core
 
             if (info.ContainsKey("_type") && info["_type"] as string == "playlist")
             {
-                var entries = info.TryGetValue("entries", out var ev) ? ev as System.Collections.ArrayList : null;
+                var entries = info.TryGetValue("entries", out var ev) ? AsList(ev) : null;
                 if (entries != null && entries.Count > 0 && entries[0] is Dictionary<string, object> first)
                 {
                     info = first;
@@ -395,7 +404,8 @@ namespace Ultra.Core
             string url = Str(info, "url");
             string proto = Str(info, "protocol") ?? "";
             bool mergedSkip = false;
-            if (info.TryGetValue("requested_formats", out var rf) && rf is System.Collections.ArrayList rfl)
+            var rfl = info.TryGetValue("requested_formats", out var rf) ? AsList(rf) : null;
+            if (rfl != null)
             {
                 // Separate video+audio streams. mpv plays them natively via --audio-files-append.
                 var elems = rfl.OfType<Dictionary<string, object>>().ToList();
@@ -415,7 +425,8 @@ namespace Ultra.Core
 
             if (!mergedSkip)
             {
-                if (string.IsNullOrEmpty(url) && info.TryGetValue("formats", out var fobj) && fobj is System.Collections.ArrayList formats)
+                var formats = string.IsNullOrEmpty(url) && info.TryGetValue("formats", out var fobj) ? AsList(fobj) : null;
+                if (formats != null)
                 {
                     var cands = new List<(Dictionary<string, object> f, StreamInfo info, bool hasV, bool hasA)>();
                     foreach (var it in formats)
