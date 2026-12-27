@@ -739,6 +739,8 @@ namespace Ultra.Controls
         {
             var p = Player;
             if (_current == null) return;
+            // The stream is running: a pending "connecting" timer must not bring the loading screen back.
+            StopConnectTimer();
             double firstFrameMs = (DateTime.Now - _loadStartedAt).TotalMilliseconds;
             Perf.Mark($"file-loaded in {firstFrameMs:0} ms ({Path.GetFileName(_current.Source ?? _current.Title)})");
             if (_pendingStartToast && _pendingStartSec > 0)

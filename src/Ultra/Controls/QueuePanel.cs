@@ -283,8 +283,10 @@ namespace Ultra.Controls
                 float tx = rr.X + Ui.P(46);
                 float right = rr.Right - Ui.P(10) - (hover ? Ui.P(34) : 0);
                 string title = item.Title ?? PathExt.GetFileNameSafe(item.Source);
-                using (var fRowTitle = active ? Ui.Font(13.5f, FontStyle.Bold) : Ui.Font(13.5f))
-                    Ui.DrawText(g, title, fRowTitle, t.Text, new RectangleF(tx, rr.Y + Ui.P(7), Math.Max(20, right - tx), Ui.P(22)), Ui.SfLeft);
+                // NB: Ui.Font returns a SHARED cached font — never wrap it in «using», disposing it
+                // poisons the cache for every later paint (DrawString → ArgumentException → red X).
+                var fRowTitle = active ? Ui.Font(13.5f, FontStyle.Bold) : Ui.Font(13.5f);
+                Ui.DrawText(g, title, fRowTitle, t.Text, new RectangleF(tx, rr.Y + Ui.P(7), Math.Max(20, right - tx), Ui.P(22)), Ui.SfLeft);
 
                 string sub;
                 if (item.IsOnline) sub = string.IsNullOrEmpty(item.Uploader) ? "Онлайн · " + item.SourceLabel : item.Uploader + " · Онлайн";

@@ -17,6 +17,7 @@ namespace Ultra.Core
         public const int FORMAT_NONE = 0;
         public const int FORMAT_STRING = 1;
         public const int FORMAT_NODE_ARRAY = 7;
+        public const int FORMAT_NODE_MAP = 8;
         public const int FORMAT_FLAG = 3;
         public const int FORMAT_INT64 = 4;
         public const int FORMAT_DOUBLE = 5;
@@ -270,6 +271,80 @@ namespace Ultra.Core
             finally
             {
                 for (int i = 0; i < n; i++) if (allocs[i] != IntPtr.Zero) Marshal.FreeHGlobal(allocs[i]);
+            }
+        }
+
+        /// <summary>Calls loadfile with per-file options passed as a MPV_FORMAT_NODE_MAP.
+        /// The plain string form of the options argument splits values on commas, which breaks
+        /// HTTP header lists, so options must go through a node map instead.</summary>
+        public int LoadFile(string url, string flags, int index, IDictionary<string, string> options)
+        {
+            IntPtr ctx = _ctx;
+            if (ctx == IntPtr.Zero) return -3;
+            var allocs = new List<IntPtr>();
+            int nodeSize = Marshal.SizeOf(typeof(MpvNode));
+            try
+            {
+                Func<string, IntPtr> allocStr = s =>
+                {
+                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(s ?? "");
+                    IntPtr p = Marshal.AllocHGlobal(bytes.Length + 1);
+                    if (bytes.Length > 0) Marshal.Copy(bytes, 0, p, bytes.Length);
+                    Marshal.WriteByte(p, bytes.Length, 0);
+                    allocs.Add(p);
+                    return p;
+                };
+                int count = 4 + (options != null && options.Count > 0 ? 1 : 0);
+                IntPtr keys = Marshal.AllocHGlobal(IntPtr.Size * count); allocs.Add(keys);
+                IntPtr vals = Marshal.AllocHGlobal(nodeSize * count); allocs.Add(vals);
+                int k = 0;
+                Action<string, MpvNode> put = (key, node) =>
+                {
+                    Marshal.WriteIntPtr(keys, k * IntPtr.Size, allocStr(key));
+                    Marshal.StructureToPtr(node, IntPtr.Add(vals, k * nodeSize), false);
+                    k++;
+                };
+                var nName = new MpvNode { Format = FORMAT_STRING }; nName.U.Str = allocStr("loadfile"); put("name", nName);
+                var nUrl = new MpvNode { Format = FORMAT_STRING }; nUrl.U.Str = allocStr(url ?? ""); put("url", nUrl);
+                var nFlags = new MpvNode { Format = FORMAT_STRING }; nFlags.U.Str = allocStr(string.IsNullOrEmpty(flags) ? "replace" : flags); put("flags", nFlags);
+                var nIndex = new MpvNode { Format = FORMAT_INT64 }; nIndex.U.Int64 = index; put("index", nIndex);
+                if (options != null && options.Count > 0)
+                {
+                    int on = options.Count;
+                    IntPtr oKeys = Marshal.AllocHGlobal(IntPtr.Size * on); allocs.Add(oKeys);
+                    IntPtr oVals = Marshal.AllocHGlobal(nodeSize * on); allocs.Add(oVals);
+                    int j = 0;
+                    foreach (var kv in options)
+                    {
+                        Marshal.WriteIntPtr(oKeys, j * IntPtr.Size, allocStr(kv.Key));
+                        var vn = new MpvNode { Format = FORMAT_STRING };
+                        vn.U.Str = allocStr(kv.Value);
+                        Marshal.StructureToPtr(vn, IntPtr.Add(oVals, j * nodeSize), false);
+                        j++;
+                    }
+                    IntPtr oList = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(MpvNodeList))); allocs.Add(oList);
+                    var onl = new MpvNodeList { Num = on, Values = oVals, Keys = oKeys };
+                    Marshal.StructureToPtr(onl, oList, false);
+                    var nOpts = new MpvNode { Format = FORMAT_NODE_MAP };
+                    nOpts.U.List = oList;
+                    put("options", nOpts);
+                }
+                IntPtr list = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(MpvNodeList))); allocs.Add(list);
+                var nl = new MpvNodeList { Num = count, Values = vals, Keys = keys };
+                Marshal.StructureToPtr(nl, list, false);
+                MpvNode root;
+                root.Format = FORMAT_NODE_MAP;
+                root.U.List = list;
+                MpvNode result;
+                result.Format = FORMAT_NONE;
+                result.U.Str = IntPtr.Zero;
+                int r = mpv_command_node(ctx, &root, &result);
+                if (result.Format != FORMAT_NONE) mpv_free_node_contents(&result);
+                return r;
+            }
+            finally
+            {
+                foreach (var p in allocs) Marshal.FreeHGlobal(p);
             }
         }
 

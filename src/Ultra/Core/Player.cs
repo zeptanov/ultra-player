@@ -424,12 +424,12 @@ namespace Ultra.Core
         public void Load(string target, double startAt = 0, IEnumerable<KeyValuePair<string, string>> localOptions = null)
         {
             if (!Ready || string.IsNullOrEmpty(target)) return;
-            var opts = new List<string>();
-            if (startAt > 0.5) opts.Add("start=" + startAt.ToString("0.###", CultureInfo.InvariantCulture));
-            if (localOptions != null) foreach (var kv in localOptions) opts.Add(kv.Key + "=" + kv.Value);
+            // Options go to mpv as a node map: the string form of the loadfile options argument
+            // splits values on commas and breaks HTTP header lists.
+            var opts = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (startAt > 0.5) opts["start"] = startAt.ToString("0.###", CultureInfo.InvariantCulture);
+            if (localOptions != null) foreach (var kv in localOptions) opts[kv.Key] = kv.Value;
 
-            var args = new List<string>(4 + opts.Count) { "loadfile", target, "replace", "-1" };
-            args.AddRange(opts);
             _eofRaised = false;
             _loadFailed = false;
             Ended = false;
@@ -440,7 +440,7 @@ namespace Ultra.Core
             HasVideo = false;
             Buffering = false;
             _trackHash = "";
-            int r = Mpv.Command(args.ToArray());
+            int r = Mpv.LoadFile(target, "replace", -1, opts);
             if (r < 0) ErrorOccurred?.Invoke(Mpv.ErrorString(r));
         }
 
@@ -449,7 +449,7 @@ namespace Ultra.Core
         public void LoadStream(string videoUrl, string audioUrl, IDictionary<string, string> headers, double startAt = 0)
         {
             if (string.IsNullOrEmpty(videoUrl)) return;
-            var opts = new List<KeyValuePair<string, string>>();
+            var opts = new List<KeyValuePair<string, string>>(2);
             string hf = BuildHeaderFields(headers);
             if (hf.Length > 0) opts.Add(new KeyValuePair<string, string>("http-header-fields", hf));
             if (!string.IsNullOrEmpty(audioUrl)) opts.Add(new KeyValuePair<string, string>("audio-files-append", audioUrl));

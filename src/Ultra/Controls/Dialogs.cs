@@ -22,6 +22,7 @@ namespace Ultra.Controls
         {
             Main = main;
             TitleText = title;
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -104,7 +105,9 @@ namespace Ultra.Controls
             base.OnResize(e);
             ApplyRegion();
             if (BtnClose != null) BtnClose.SetBounds(Width - Ui.P(46), Ui.P(12), Ui.P(32), Ui.P(32));
-            if (_layoutEnabled) Relayout();
+            // Not calling Relayout() here: during handle creation ClientSize can be transiently out of
+            // sync with Width, and a Relayout that sets ClientSize from it shrinks the dialog by 16 px
+            // on every resize (560 → 20). Subclasses call Relayout() explicitly on their own events.
         }
 
         protected virtual void Relayout() { }
