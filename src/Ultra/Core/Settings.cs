@@ -35,6 +35,7 @@ namespace Ultra.Core
         public string LastFile = "";
         public string Quality = "auto";         // auto | 720 | 1080 | 1440 | 2160 | best
         public bool RegisterFiles = true;      // register Ultra as a candidate handler for media extensions
+        public bool CloseToHome = true;        // first × returns to the home screen, the next one closes the app
 
         // Runtime-only
         [ScriptIgnore] public bool Portable;
@@ -145,6 +146,7 @@ namespace Ultra.Core
             if (d.TryGetValue("LastFile", out v) && v is string lf) s.LastFile = lf;
             if (d.TryGetValue("Quality", out v) && (v as string) is string q && (q == "auto" || q == "720" || q == "1080" || q == "1440" || q == "2160" || q == "best")) s.Quality = q;
             if (d.TryGetValue("RegisterFiles", out v) && BoolVal(v) is bool rf) s.RegisterFiles = rf;
+            if (d.TryGetValue("CloseToHome", out v) && BoolVal(v) is bool cth) s.CloseToHome = cth;
         }
 
         public string SettingsPath => Path.Combine(DataDir, "settings.json");
@@ -165,7 +167,7 @@ namespace Ultra.Core
                     ["WinX"] = WinX, ["WinY"] = WinY, ["WinW"] = WinW, ["WinH"] = WinH, ["WinMaximized"] = WinMaximized,
                     ["SaveDir"] = SaveDir, ["YtDlpAutoUpdate"] = YtDlpAutoUpdate, ["YtDlpLastCheck"] = YtDlpLastCheck,
                     ["LastUrl"] = LastUrl, ["LastFile"] = LastFile, ["Quality"] = Quality,
-                    ["RegisterFiles"] = RegisterFiles,
+                    ["RegisterFiles"] = RegisterFiles, ["CloseToHome"] = CloseToHome,
                 };
                 AtomicWrite(SettingsPath, ser.Serialize(d));
             }
@@ -181,6 +183,7 @@ namespace Ultra.Core
             NativeFrame = def.NativeFrame; CompactAudio = def.CompactAudio; SaveDir = def.SaveDir; YtDlpAutoUpdate = def.YtDlpAutoUpdate;
             Quality = def.Quality;
             RegisterFiles = def.RegisterFiles;
+            CloseToHome = def.CloseToHome;
         }
 
         /// <summary>Application version as shown in UI (single source of truth).</summary>

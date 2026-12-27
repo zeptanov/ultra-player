@@ -332,7 +332,16 @@ namespace Ultra.Controls
             using (var p = Ui.Round(new RectangleF(0, 0, toast.Width, toast.Height), regionRad)) toast.Region = new Region(p);
             toast.Invalidate();
             if (!toast.Visible) toast.Show(owner);
-            toast.BringToFront();
+            // Control.BringToFront() on a top-level Form calls SetWindowPos(HWND_TOP) WITHOUT
+            // SWP_NOACTIVATE, which made the toast the foreground window: every next hotkey went to
+            // the toast (not the player) until it hid — the «~5 s delay» after a seek/volume key.
+            // Raise it without activating instead.
+            try
+            {
+                Ultra.Native.NativeMethods.SetWindowPos(toast.Handle, IntPtr.Zero, 0, 0, 0, 0,
+                    Ultra.Native.NativeMethods.SWP_NOMOVE | Ultra.Native.NativeMethods.SWP_NOSIZE | Ultra.Native.NativeMethods.SWP_NOACTIVATE);
+            }
+            catch { }
             toast._timer.Stop(); toast._timer.Interval = ms; toast._timer.Start();
         }
         protected override void OnPaint(PaintEventArgs e)

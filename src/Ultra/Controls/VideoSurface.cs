@@ -48,6 +48,12 @@ namespace Ultra.Controls
             base.WndProc(ref m);
         }
 
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Ultra.Core.Perf.Mark($"video resize {Width}x{Height}");
+        }
+
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             e.Graphics.Clear(BackColor);
@@ -68,7 +74,7 @@ namespace Ultra.Controls
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            _main.NotifyActivity();
+            _main.NotifyPointerMove(PointToScreen(e.Location));
             base.OnMouseMove(e);
         }
 

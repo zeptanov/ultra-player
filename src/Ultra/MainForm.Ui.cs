@@ -588,6 +588,7 @@ namespace Ultra.Controls
         // ================= Keyboard =================
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (Perf.Enabled) Perf.Mark($"key {keyData}");
             if (_dialogOpen) return base.ProcessCmdKey(ref msg, keyData);
             var key = keyData & Keys.KeyCode;
             bool ctrl = (keyData & Keys.Control) != 0;

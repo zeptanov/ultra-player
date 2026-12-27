@@ -341,6 +341,14 @@ namespace Ultra.Controls
             _lblAssocStatus = Lbl(AssocStatusText(), 11.5f, false, t.Text3, pad, y, cw, Ui.P(56));
             y += Ui.P(62);
 
+            // ---------------- Окно ----------------
+            Section("Окно");
+            Toggle("Закрывать в два клика", "Первый клик по × возвращает на главную, повторный — закрывает плеер", s.CloseToHome, v =>
+            {
+                s.CloseToHome = v;
+                _main.OnSettingsChanged();
+            });
+
             // ---------------- Данные ----------------
             Section("Данные");
             Lbl("Настройки, история и позиции хранятся только на этом компьютере:", 11.5f, false, t.Text3, pad, y, cw, Ui.P(38));

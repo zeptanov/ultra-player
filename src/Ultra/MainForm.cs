@@ -38,8 +38,6 @@ namespace Ultra.Controls
         private readonly System.Windows.Forms.Timer _uiTimer = new System.Windows.Forms.Timer { Interval = 80 };
         private readonly System.Windows.Forms.Timer _overlayTimer = new System.Windows.Forms.Timer { Interval = 100 };
         private System.Windows.Forms.Timer _saveTimer;
-        private System.Windows.Forms.Timer _closeHomeTimer;
-        private bool _readyToExit;
 
         // window state
         private bool _fullscreen;
@@ -349,6 +347,7 @@ namespace Ultra.Controls
             bool audioStage = !showStatus && AudioStageVisible;
             bool videoStage = !showStatus && VideoStageVisible;
             bool homeStage = !showStatus && HomeStageVisible;
+            Perf.Mark($"layout W={W} H={H} content={content.Width}x{content.Height} set={settingsW} q={queueW} topH={topH} topBar={_topBar.Height} scale={Ui.Scale:0.###} videoStage={videoStage} visible={_video.Visible} vBounds={_video.Bounds}");
 
             _status.Visible = showStatus;
             if (showStatus) { _status.Bounds = content; _status.BringToFront(); }
@@ -394,8 +393,24 @@ namespace Ultra.Controls
         }
 
         // ================= Overlay & cursor =================
+        private Point _lastPointer;
+        private bool _hasPointer;
+
         public void NotifyActivity()
         {
+            Perf.Mark("activity");
+            if (VideoStageVisible) ShowOverlay();
+        }
+
+        /// <summary>Mouse movement over the video surface. Windows also sends a synthetic WM_MOUSEMOVE
+        /// with unchanged coordinates whenever the window under the cursor changes (e.g. the bar hides) —
+        /// that is not user activity. Only a real position change re-shows the overlay, otherwise it
+        /// «tried to hide and immediately reappeared» and never went away while the mouse rested inside.</summary>
+        public void NotifyPointerMove(Point screenPos)
+        {
+            Perf.Mark($"pointer {screenPos.X},{screenPos.Y}");
+            if (_hasPointer && _lastPointer == screenPos) return;
+            _lastPointer = screenPos; _hasPointer = true;
             if (VideoStageVisible) ShowOverlay();
         }
 
@@ -454,6 +469,7 @@ namespace Ultra.Controls
             {
                 if (stay) { _overlayDeadline = DateTime.Now.AddSeconds(1.6); return; }
                 if (DateTime.Now < _overlayDeadline) return;
+                Perf.Mark($"overlay hidden by timer (deadline passed) hover={_overlayHover}");
                 _overlayVisible = false;
                 _videoBar.Visible = false;
                 _cursorDeadline = DateTime.Now.AddSeconds(0.6);
@@ -461,6 +477,7 @@ namespace Ultra.Controls
             }
             if (DateTime.Now >= _cursorDeadline && !_cursorHidden)
             {
+                Perf.Mark("cursor hidden");
                 _cursorHidden = true;
                 _video.HideCursor = true;
             }
@@ -513,7 +530,15 @@ namespace Ultra.Controls
             int code = 0;
             if (l && t) code = 13; else if (r && t) code = 14; else if (l && bo) code = 16; else if (r && bo) code = 17;
             else if (l) code = 10; else if (r) code = 11; else if (t) code = 12; else if (bo) code = 15;
-            if (code != 0) { m.Result = (IntPtr)code; return true; }
+            if (code != 0)
+            {
+                // A child window must not answer a hit-test with HTLEFT/HTTOP/… itself: Windows would
+                // run the sizing loop on that child (VideoSurface shrank inside the window looking like
+                // a picture in a container; TopBar collapsed to 2 px). HTTRANSPARENT hands the hit-test
+                // down to the form underneath, whose own WM_NCHITTEST returns the real code.
+                m.Result = (IntPtr)(childHwnd == Handle ? code : -1 /*HTTRANSPARENT*/);
+                return true;
+            }
             return false;
         }
 
@@ -625,6 +650,7 @@ namespace Ultra.Controls
         protected override void OnDpiChanged(DpiChangedEventArgs e)
         {
             base.OnDpiChanged(e);
+            Perf.Mark($"DPI changed old={e.DeviceDpiOld} new={e.DeviceDpiNew} scaleBefore={Ui.Scale:0.###}");
             Ui.SetDpi(e.DeviceDpiNew / 96f);
             ApplyAppearance();
             LayoutChildren();
@@ -668,27 +694,20 @@ namespace Ultra.Controls
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            Perf.Mark($"formclosing reason={e.CloseReason} exiting={_exiting} home={_showHome} cur={_current != null} cth={S.CloseToHome}");
             if (!_exiting && e.CloseReason == CloseReason.UserClosing)
             {
-                if (!_readyToExit)
+                // With CloseToHome on, the first × only returns to the home screen; the app closes
+                // when × is pressed there again. Off → × always closes immediately.
+                bool onHome = _showHome && _current == null && !_fullscreen && !_compactMode && !_settingsVisible && !_playlistVisible && !_statusVisible;
+                if (S.CloseToHome && !onHome)
                 {
-                    bool onHome = _showHome && _current == null && !_fullscreen && !_compactMode && !_settingsVisible && !_playlistVisible && !_statusVisible;
-                    if (!onHome)
-                    {
-                        // Closing the window first returns to the home screen, then closes.
-                        e.Cancel = true;
-                        _readyToExit = true;
-                        ReturnToHomeForClose();
-                        _closeHomeTimer?.Stop();
-                        _closeHomeTimer = new System.Windows.Forms.Timer { Interval = 220 };
-                        _closeHomeTimer.Tick += (s, a) => { _closeHomeTimer.Stop(); if (!IsDisposed) Close(); };
-                        _closeHomeTimer.Start();
-                        return;
-                    }
+                    e.Cancel = true;
+                    ReturnToHomeForClose();
+                    return;
                 }
                 e.Cancel = true;
                 _exiting = true;
-                try { _closeHomeTimer?.Stop(); _closeHomeTimer?.Dispose(); } catch { }
                 try { if (_compactVisible) _compact.HideCompact(); } catch { }
                 try { SaveCurrentPosition(true); } catch { }
                 try { SaveWindowPlacement(); } catch { }

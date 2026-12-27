@@ -668,8 +668,11 @@ namespace Ultra.Controls
         public void ActSeekRel(double delta)
         {
             if (!_ready || Player.Idle) return;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             Player.SeekRelative(delta);
+            long seekMs = sw.ElapsedMilliseconds;
             Toast((delta > 0 ? "+" : "") + (int)delta + " с");
+            Perf.Mark($"seekRel {delta} seek={seekMs} ms total={sw.ElapsedMilliseconds} ms");
             ShowOverlay();
         }
 

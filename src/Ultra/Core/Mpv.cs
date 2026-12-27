@@ -261,7 +261,9 @@ namespace Ultra.Core
                 MpvNode result;
                 result.Format = FORMAT_NONE;
                 result.U.Str = IntPtr.Zero;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 int r = mpv_command_node(ctx, &root, &result);
+                if (sw.ElapsedMilliseconds > 40) Ultra.Core.Perf.Mark($"mpv slow command '{args[0]}' {sw.ElapsedMilliseconds} ms");
                 if (result.Format != FORMAT_NONE) mpv_free_node_contents(&result);
                 return r;
             }
