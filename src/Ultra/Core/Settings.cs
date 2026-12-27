@@ -38,6 +38,7 @@ namespace Ultra.Core
         public bool CloseToHome = true;        // first × returns to the home screen, the next one closes the app
         public bool MinimizeToTray = false;    // closing the window keeps Ultra running in the system tray
         public bool AutoPlayNext = true;       // when a file ends, continue with the next queued item
+        public bool AspectLock = false;        // keep the window at the video's exact aspect ratio
         public bool AutoCheckUpdates = true;   // check GitHub Releases for a new Ultra version on launch
         public string UpdateLastCheck = "";     // UTC timestamp of the last update check
 
@@ -156,6 +157,7 @@ namespace Ultra.Core
             if (d.TryGetValue("CloseToHome", out v) && BoolVal(v) is bool cth) s.CloseToHome = cth;
             if (d.TryGetValue("MinimizeToTray", out v) && BoolVal(v) is bool mtt) s.MinimizeToTray = mtt;
             if (d.TryGetValue("AutoPlayNext", out v) && BoolVal(v) is bool apn) s.AutoPlayNext = apn;
+            if (d.TryGetValue("AspectLock", out v) && BoolVal(v) is bool asp) s.AspectLock = asp;
             if (d.TryGetValue("AutoCheckUpdates", out v) && BoolVal(v) is bool acu) s.AutoCheckUpdates = acu;
             if (d.TryGetValue("UpdateLastCheck", out v) && v is string ulc) s.UpdateLastCheck = ulc;
         }
@@ -179,7 +181,7 @@ namespace Ultra.Core
                     ["SaveDir"] = SaveDir, ["YtDlpAutoUpdate"] = YtDlpAutoUpdate, ["YtDlpLastCheck"] = YtDlpLastCheck,
                     ["LastUrl"] = LastUrl, ["LastFile"] = LastFile, ["Quality"] = Quality,
                     ["RegisterFiles"] = RegisterFiles, ["CloseToHome"] = CloseToHome, ["MinimizeToTray"] = MinimizeToTray,
-                    ["AutoPlayNext"] = AutoPlayNext, ["AutoCheckUpdates"] = AutoCheckUpdates, ["UpdateLastCheck"] = UpdateLastCheck,
+                    ["AutoPlayNext"] = AutoPlayNext, ["AspectLock"] = AspectLock, ["AutoCheckUpdates"] = AutoCheckUpdates, ["UpdateLastCheck"] = UpdateLastCheck,
                 };
                 AtomicWrite(SettingsPath, ser.Serialize(d));
             }
@@ -198,6 +200,7 @@ namespace Ultra.Core
             CloseToHome = def.CloseToHome;
             MinimizeToTray = def.MinimizeToTray;
             AutoPlayNext = def.AutoPlayNext;
+            AspectLock = def.AspectLock;
             AutoCheckUpdates = def.AutoCheckUpdates;
         }
 

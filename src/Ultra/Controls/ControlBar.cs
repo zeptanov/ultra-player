@@ -15,7 +15,7 @@ namespace Ultra.Controls
         public Slider Seek;
         public Slider VolumeSlider;
         public IconButton BtnPlay, BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose;
-        public ToggleChip AutoNext;
+        public ToggleChip AutoNext, AspectLock;
         public Label LblCur, LblDur;
         public bool AudioStyle;
         public bool Compact;          // narrow layout
@@ -76,6 +76,17 @@ namespace Ultra.Controls
             };
             Controls.Add(AutoNext);
             AttachTip(AutoNext, "Когда файл заканчивается, включать следующий из очереди");
+
+            AspectLock = new ToggleChip { Caption = "Соотношение как у видео", Visible = false, TabStop = true };
+            AspectLock.Changed += v =>
+            {
+                var s = Settings.Current;
+                s.AspectLock = v;
+                _main.OnSettingsChanged();
+                _main.Toast(v ? "Окно подстраивается под соотношение сторон видео" : "Соотношение сторон окна свободное");
+            };
+            Controls.Add(AspectLock);
+            AttachTip(AspectLock, "Точное соотношение сторон видео: окно подгоняется под кадр без чёрных полей и сохраняет пропорции при изменении размера");
 
             foreach (var b in new[] { BtnPlay, BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose })
             {
@@ -157,6 +168,8 @@ namespace Ultra.Controls
                 LblCur.ForeColor = t.Text2; LblDur.ForeColor = t.Text2;
                 AutoNext.ForeColor = t.Strofy ? t.Text2 : t.Text;
                 AutoNext.Invalidate();
+                AspectLock.ForeColor = t.Strofy ? t.Text2 : t.Text;
+                AspectLock.Invalidate();
             }
             else if (light)
             {
@@ -173,6 +186,8 @@ namespace Ultra.Controls
                 LblCur.ForeColor = t.Text2; LblDur.ForeColor = t.Text2;
                 AutoNext.ForeColor = t.Text;
                 AutoNext.Invalidate();
+                AspectLock.ForeColor = t.Text;
+                AspectLock.Invalidate();
             }
             else
             {
@@ -189,6 +204,8 @@ namespace Ultra.Controls
                 LblCur.ForeColor = Color.FromArgb(0xE8, 0xEA, 0xEE); LblDur.ForeColor = Color.FromArgb(0xE8, 0xEA, 0xEE);
                 AutoNext.ForeColor = Color.FromArgb(0xE8, 0xEA, 0xEE);
                 AutoNext.Invalidate();
+                AspectLock.ForeColor = Color.FromArgb(0xE8, 0xEA, 0xEE);
+                AspectLock.Invalidate();
             }
             var tf = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
             LblCur.Font = tf; LblDur.Font = tf;
@@ -227,6 +244,7 @@ namespace Ultra.Controls
                 Seek.Bounds = new Rectangle(Ui.P(8) + cTimeW + Ui.P(2), cRow1Y, W - 2 * Ui.P(8) - 2 * cTimeW - Ui.P(4), cSeekH);
                 foreach (var c in new Control[] { BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose, VolumeSlider }) c.Visible = false;
                 AutoNext.Visible = false;
+                AspectLock.Visible = false;
                 int ccy = cRow2Y + cRow2Size / 2;
                 BtnPlay.Visible = true; int playSize = Math.Min(cRow2Size, Ui.P(36));
                 BtnPlay.Bounds = new Rectangle(W / 2 - playSize / 2, ccy - playSize / 2, playSize, playSize);
@@ -337,20 +355,34 @@ namespace Ultra.Controls
                 sx += it.w + gap;
             }
 
-            // Left of the transport cluster (video bar only): autoplay-next switch, under the seek row.
+            // Left of the transport cluster (video bar only): autoplay-next switch + aspect-ratio lock,
+            // under the seek row. Both are shown only when their captions fit in full.
             AutoNext.Visible = false;
+            AspectLock.Visible = false;
             if (!audio)
             {
                 float centerLeft = cx - total / 2f;
-                int availW = (int)(centerLeft - Ui.P(12) - pad);
-                int wantW = Math.Min(Ui.P(310), AutoNext.PreferredWidth());
-                if (availW >= Ui.P(110) && wantW >= Ui.P(100))
+                int availLeft = (int)(centerLeft - Ui.P(12) - pad);
+                int wAuto = Math.Min(Ui.P(310), AutoNext.PreferredWidth());
+                int wAsp = Math.Min(Ui.P(280), AspectLock.PreferredWidth());
+                int chipH = Ui.P(26), chipY = (int)(cyB - chipH / 2f), gapC = Ui.P(8);
+                int curX = pad;
+                bool bothFit = wAuto + gapC + wAsp <= availLeft;
+                bool autoFit = wAuto <= availLeft;
+                if (bothFit || (autoFit && wAsp > availLeft - wAuto - gapC))
                 {
-                    int cw = Math.Min(availW, wantW);
-                    var ac = new Rectangle(pad, (int)(cyB - Ui.P(13)), cw, Ui.P(26));
+                    var ac = new Rectangle(curX, chipY, wAuto, chipH);
                     if (AutoNext.Bounds != ac) AutoNext.Bounds = ac;
                     AutoNext.Visible = true;
                     AutoNext.BringToFront();
+                    curX += wAuto + gapC;
+                }
+                if (bothFit || (!autoFit && wAsp <= availLeft))
+                {
+                    var rc = new Rectangle(curX, chipY, wAsp, chipH);
+                    if (AspectLock.Bounds != rc) AspectLock.Bounds = rc;
+                    AspectLock.Visible = true;
+                    AspectLock.BringToFront();
                 }
             }
 
@@ -461,6 +493,7 @@ namespace Ultra.Controls
             BtnNext.EnabledVisual = _main.CanNext || _main.PlaylistCount > 1;
             BtnPrev.EnabledVisual = _main.CanPrev || _main.PlaylistCount > 1;
             AutoNext.SetOn(Settings.Current.AutoPlayNext, false);
+            AspectLock.SetOn(Settings.Current.AspectLock, false);
             BtnPip.SetGlyph(_main.IsCompactMode ? Ico.Restore : Ico.PictureInPicture);
             // Re-layout only when something that affects geometry actually changed: a full
             // LayoutControls() on every state tick made the bar visibly jitter.

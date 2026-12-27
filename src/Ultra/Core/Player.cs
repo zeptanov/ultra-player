@@ -44,6 +44,8 @@ namespace Ultra.Core
         public volatile bool Seeking;
         public string CurrentPath = "";
         public int Width, Height;
+        public double Aspect;          // display aspect ratio (w/h) of the current video, 0 when unknown
+        private bool _videoAlignTop;
         public double Fps;
         public string FormatName = "";
         public string VideoCodec = "", AudioCodec = "";
@@ -138,9 +140,9 @@ namespace Ultra.Core
                     m.Option("audio-pitch-correction", "yes");
                     m.Option("audio-client-name", "Ultra");
                     m.Option("media-controls", "yes");
-                    // Anchor the picture to the top edge: the letterbox bar then collects at the bottom,
-                    // where the floating control bar covers black instead of the video frame.
-                    m.Option("video-align-y", "-1");
+                    // Picture anchoring is driven at runtime (SetVideoAlignTop): top while the bottom control
+                    // bar is visible so the bar covers the letterbox, centred otherwise.
+                    m.Option("video-align-y", "0");
                     m.Option("vo-cursor-blur", "no");
                     m.Option("demuxer-max-bytes", "48MiB");
                     m.Option("demuxer-max-back-bytes", "16MiB");
@@ -340,6 +342,11 @@ namespace Ultra.Core
             lock (_sync) hasVidTrack = VideoTracks.Count > 0;
             bool hv = w > 0 && h > 0 && hasVidTrack && !Idle;
             Width = w; Height = h;
+            if (w > 0 && h > 0)
+            {
+                double asp = ctx.GetDouble("video-params/aspect", 0);
+                Aspect = asp > 0.05 ? asp : (double)w / h;
+            }
             if (fps > 0) Fps = fps;
             if (hv != HasVideo)
             {
@@ -470,6 +477,21 @@ namespace Ultra.Core
                 .Select(kv => kv.Key.Replace(",", " ").Replace("=", "") + ": " + kv.Value.Replace("\r", " ").Replace("\n", " ").Replace(",", " ")));
         }
 
+        /// <summary>Anchors the picture to the top edge (letterbox collects under the floating control bar)
+        /// or centres it vertically (default). No-op when the state is already right.</summary>
+        public void SetVideoAlignTop(bool top)
+        {
+            if (_videoAlignTop == top) return;
+            var ctx = Mpv;
+            if (ctx == null || !Ready) return;
+            try
+            {
+                int r = ctx.Set("video-align-y", top ? "-1" : "0");
+                if (r >= 0) _videoAlignTop = top;
+            }
+            catch { }
+        }
+
         public void Stop()
         {
             if (!Ready) return;
@@ -479,6 +501,7 @@ namespace Ultra.Core
             Ended = false;
             Paused = true;
             HasVideo = false;
+            Aspect = 0;
             Time = 0; Duration = 0;
             lock (_sync) { AudioTracks = new List<TrackInfo>(); SubTracks = new List<TrackInfo>(); VideoTracks = new List<TrackInfo>(); CurrentAudioId = -1; CurrentSubId = -1; }
             try { VideoChanged?.Invoke(false); } catch { }

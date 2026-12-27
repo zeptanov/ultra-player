@@ -262,6 +262,8 @@ namespace Ultra.Controls
                 else if (_audioMeta == null) StartMetadataLoad(_current);
             }
             LayoutChildren();
+            if (S.AspectLock) ApplyAspectLockToWindow();
+            UpdateVideoAlign();
             S.Save();
             Invalidate(true);
         }
@@ -379,7 +381,7 @@ namespace Ultra.Controls
             {
                 _video.Bounds = content;
                 _video.SendToBack();
-                int bw = Math.Min(Math.Max(Ui.P(200), content.Width - Ui.P(20)), Ui.P(1100));
+                int bw = Math.Min(Math.Max(Ui.P(200), content.Width - Ui.P(20)), Ui.P(1240));
                 _videoBar.SetBounds(content.X + (content.Width - bw) / 2, content.Bottom - Ui.P(98), bw, Ui.P(90));
                 _videoBar.Visible = _overlayVisible;
                 if (_overlayVisible) _videoBar.BringToFront();
@@ -434,6 +436,7 @@ namespace Ultra.Controls
         {
             if (!VideoStageVisible) return;
             _overlayVisible = true;
+            UpdateVideoAlign();
             _overlayDeadline = DateTime.Now.AddSeconds(2.6);
             _cursorDeadline = DateTime.Now.AddSeconds(3.0);
             if (_cursorHidden) { _cursorHidden = false; _video.HideCursor = false; }
@@ -449,6 +452,7 @@ namespace Ultra.Controls
         private void HideOverlay()
         {
             _overlayVisible = false;
+            UpdateVideoAlign();
             _overlayHover = false;
             if (!_compactMode) _videoBar.Visible = false;
             _cursorHidden = false;
@@ -481,6 +485,7 @@ namespace Ultra.Controls
                 if (DateTime.Now < _overlayDeadline) return;
                 Perf.Mark($"overlay hidden by timer (deadline passed) hover={_overlayHover}");
                 _overlayVisible = false;
+                UpdateVideoAlign();
                 _videoBar.Visible = false;
                 _cursorDeadline = DateTime.Now.AddSeconds(0.6);
                 return;
@@ -576,6 +581,11 @@ namespace Ultra.Controls
                 if (ChromeHitTest(Handle, m.LParam, ref m)) return;
                 m.Result = (IntPtr)1;
                 return;
+            }
+            if (m.Msg == 0x0214 /*WM_SIZING*/)
+            {
+                // Aspect-ratio lock: adjusts the proposed RECT in place before DefWindowProc finishes sizing.
+                if (HandleAspectSizing(m)) m.Result = (IntPtr)1;
             }
             if (m.Msg == 0x0083 && _compactMode) { m.Result = IntPtr.Zero; return; }
             if (m.Msg == 0x0086 /*WM_NCACTIVATE*/ && !_compactMode) { m.Result = (IntPtr)1; return; }

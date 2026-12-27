@@ -61,7 +61,7 @@ namespace Ultra.Controls
             Player.SetMute(S.Muted);
             Player.SetSpeed(S.Speed);
             Player.FileLoaded += () => PostToUi(OnFileLoaded);
-            Player.VideoChanged += hasVideo => PostToUi(() => { _videoBar.RefreshButtons(); _audioBar.RefreshButtons(); });
+            Player.VideoChanged += hasVideo => PostToUi(() => { _videoBar.RefreshButtons(); _audioBar.RefreshButtons(); if (S.AspectLock) ApplyAspectLockToWindow(); UpdateVideoAlign(); });
             Player.EndFile += (reason, err) => PostToUi(() => OnEndFile(reason, err));
             Player.EofReached += () => PostToUi(OnEof);
             Player.TracksChanged += () => PostToUi(OnTracksChanged);
@@ -793,6 +793,8 @@ namespace Ultra.Controls
                 _isCompactPending = false;
                 if (_audioMode) EnterCompact();
             }
+            if (S.AspectLock) ApplyAspectLockToWindow();
+            UpdateVideoAlign();
         }
         private bool _isCompactPending;
 

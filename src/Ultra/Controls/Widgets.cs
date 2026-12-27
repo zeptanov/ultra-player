@@ -535,7 +535,8 @@ namespace Ultra.Controls
             var t = Theme.Current;
             var f = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
             int tw = string.IsNullOrEmpty(Caption) ? 0 : TextRenderer.MeasureText(Caption, f).Width;
-            return Ui.P(30) + (tw > 0 ? tw + Ui.P(8) : 0) + Ui.P(16);
+            // Small safety margin: DrawString (GDI+) runs a little wider than TextRenderer (GDI) for the mono font.
+            return Ui.P(30) + (tw > 0 ? tw + Ui.P(8) + Ui.P(8) : 0) + Ui.P(16);
         }
 
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
