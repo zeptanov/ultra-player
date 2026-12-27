@@ -794,6 +794,8 @@ namespace Ultra.Controls
                 Perf.Mark("message loop idle after show");
                 InitPlayer();
                 ProcessStartupTarget();
+                // Optional background work: store pruning, yt-dlp update cadence, GitHub release check.
+                try { RunOptionalTasks(); } catch { }
             }));
         }
 
