@@ -14,9 +14,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Deterministic>true</Deterministic>
     <DebugType>none</DebugType>
-    <Version>1.3.2</Version>
-    <FileVersion>1.3.2</FileVersion>
-    <InformationalVersion>1.3.2</InformationalVersion>
+    <Version>1.3.3</Version>
+    <FileVersion>1.3.3</FileVersion>
+    <InformationalVersion>1.3.3</InformationalVersion>
     <Product>Ultra</Product>
     <AssemblyTitle>Ultra Media Player</AssemblyTitle>
     <Description>Быстрый универсальный медиаплеер: видео, музыка и онлайн-видео</Description>

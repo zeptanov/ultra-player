@@ -411,7 +411,7 @@ namespace Ultra.UI
         public const string Refresh = "\uE5D5", Delete = "\uE872", DeleteSweep = "\uE16C", Download = "\uF090", SystemUpdate = "\uE62A", SyncIcon = "\uE627";
         public const string PictureInPicture = "\uE8AA", PictureInPictureAlt = "\uE911", Keyboard = "\uE312", History = "\uE889", Article = "\uEF42";
         public const string InsertDriveFile = "\uE24D", Search = "\uE8B6", Star = "\uE838", Bookmark = "\uE866", Schedule = "\uE8B5", AccessTime = "\uE192", Timer = "\uE425", Save = "\uE161";
-        public const string Restore = "\uE8B3", Undo = "\uE166", ArrowBack = "\uE5C4", ArrowForward = "\uE5C8", DragIndicator = "\uE945";
+        public const string Restore = "\uE8B3", Undo = "\uE166", ArrowBack = "\uE5C4", ArrowForward = "\uE5C8", DragIndicator = "\uE945", Home = "\uE88A";
         public const string MinimizeIcon = "\uE931", ChevronRight = "\uE5CC", ChevronLeft = "\uE5CB", ExpandMore = "\uE5CF", ExpandLess = "\uE5CE", Add = "\uE145", Remove = "\uE15B";
         public const string Public = "\uE80B", Language = "\uE894", CloudOff = "\uE2C1", WifiOff = "\uE648", HighQuality = "\uE024", TextFields = "\uE262", Memory = "\uE322", Wallpaper = "\uE1BC", ZoomIn = "\uE8FF", ZoomOut = "\uE900";
         public const string PlayCircle = "\uE1C4", ReplayCircle = "\uE9D8";

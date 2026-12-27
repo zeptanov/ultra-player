@@ -88,6 +88,8 @@ namespace Ultra.Controls
         public Settings S => Settings.Current;
         public bool IsFullscreen => _fullscreen;
         public bool IsCompactMode => _compactMode;
+        /// <summary>Shows the «На главную» title-bar button while a player screen is open.</summary>
+        public bool ShowHomeButton => _current != null && !_showHome;
         public bool PlaylistVisible => _playlistVisible;
         public bool SettingsVisible => _settingsVisible;
         public bool AnimationsEnabled => !S.LiteMode;
@@ -323,7 +325,7 @@ namespace Ultra.Controls
             bool topVisible = !_fullscreen && !_compactMode;
             _topBar.Visible = topVisible;
             int topH = topVisible ? _topBar.Height : 0;
-            if (topVisible) _topBar.SetBounds(0, 0, W, _topBar.Height);
+            if (topVisible) { _topBar.SetBounds(0, 0, W, _topBar.Height); _topBar.Invalidate(); }
 
             if (_compactMode)
             {
@@ -659,10 +661,12 @@ namespace Ultra.Controls
         }
 
         /// <summary>Hides the window into the notification area, keeping the player alive so that
-        /// restoring it is instantaneous (no relaunch, no re-init of mpv).</summary>
+        /// restoring it is instantaneous (no relaunch, no re-init of mpv). The current playback is
+        /// stopped and cleared first, so the window comes back to the home screen.</summary>
         private void HideToTray()
         {
             if (_hiddenToTray) return;
+            try { ReturnToHomeForClose(); } catch { }
             _hiddenToTray = true;
             _trayPrevState = WindowState;
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;

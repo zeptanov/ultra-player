@@ -399,12 +399,21 @@ namespace Ultra.Controls
             y += Ui.P(30);
 
             cont.ResumeLayout(true);
+            // The viewport is composited (WS_EX_COMPOSITED): Windows paints the whole subtree into ONE
+            // off-screen buffer. A child that also keeps its own DoubleBuffered bitmap allocates and
+            // blits an extra BufferedGraphics per scroll frame — measurable part of the scroll lag.
+            foreach (Control c in cont.Controls) DoubleBufferedProp?.SetValue(c, false, null);
+            DoubleBufferedProp?.SetValue(cont, false, null);
             _scroll.SetContentHeight(y + Ui.P(8));
             _scroll.ScrollTo(keepScroll);
             UpdateArmedButtons();
             Invalidate();
+            Perf.Mark($"settings controls={cont.Controls.Count}");
             ProbeVersionAsync();
         }
+
+        private static readonly System.Reflection.PropertyInfo DoubleBufferedProp =
+            typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
         private static bool IsArmed(int until, int now) => until != 0 && unchecked(now - until) < 0;
 

@@ -641,7 +641,7 @@ namespace Ultra.Controls
     {
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
-        private const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_NOSIZE = 0x0001, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
 
         private sealed class ContentPanel : Panel
         {
@@ -696,6 +696,18 @@ namespace Ultra.Controls
             Invalidate();
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x000F /*WM_PAINT*/ && Ultra.Core.Perf.Enabled)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                base.WndProc(ref m);
+                Ultra.Core.Perf.Mark($"sp paint {sw.Elapsed.TotalMilliseconds:0.0}ms");
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         /// <summary>Sets the total content height (in pixels) and clamps the scroll position.</summary>
         public void SetContentHeight(int h)
         {
@@ -716,14 +728,26 @@ namespace Ultra.Controls
 
         public void ScrollBy(int dy) => ScrollTo(_scroll + dy);
 
+        private int _lastLayoutW = -1, _lastLayoutH = -1;
+
         private void ApplyLayout()
         {
             if (Content == null || IsDisposed) return;
             int w = Math.Max(1, ViewportWidth), h = Math.Max(1, Math.Max(_contentHeight, ClientSize.Height));
             if (Content.IsHandleCreated && IsHandleCreated)
-                SetWindowPos(Content.Handle, IntPtr.Zero, 0, -_scroll, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            {
+                // Only the Y offset changes while scrolling: drop SWP_NOSIZE when the size is unchanged
+                // so a wheel step does not look like a resize to the composited subtree.
+                uint flags = SWP_NOZORDER | SWP_NOACTIVATE;
+                if (w == _lastLayoutW && h == _lastLayoutH) flags |= SWP_NOSIZE;
+                else { _lastLayoutW = w; _lastLayoutH = h; }
+                SetWindowPos(Content.Handle, IntPtr.Zero, 0, -_scroll, w, h, flags);
+            }
             else
+            {
+                _lastLayoutW = w; _lastLayoutH = h;
                 Content.SetBounds(0, -_scroll, w, h);
+            }
         }
 
         protected override void OnResize(EventArgs e)
@@ -837,13 +861,49 @@ namespace Ultra.Controls
             if (h != null) h.Handled = true;
         }
 
-        /// <summary>Applies a raw WM_MOUSEWHEEL delta (120 units = one notch; fractional for precision wheels).</summary>
+        /// <summary>Applies a raw WM_MOUSEWHEEL delta (120 units = one notch; fractional for precision wheels).
+        /// Rapid deltas are coalesced: the scroll position is applied once per message-loop turn (via a
+        /// posted callback) instead of moving the composited subtree for every single wheel message.</summary>
         public void HandleWheelDelta(int delta)
         {
             if (delta == 0 || MaxScroll <= 0) return;
             _wheelAcc += delta / 120.0 * Ui.P(72);
             int d = (int)Math.Truncate(_wheelAcc);
-            if (d != 0) { _wheelAcc -= d; ScrollBy(-d); }
+            if (d == 0) return;
+            _wheelAcc -= d;
+            int basis = _pendingScroll >= 0 ? _pendingScroll : _scroll;
+            Ultra.Core.Perf.Mark($"wheel d={d} basis={basis}");
+            QueueScrollTo(basis - d);
+        }
+
+        private int _pendingScroll = -1;
+        private bool _applyPosted;
+
+        /// <summary>Target scroll position that is applied once the current message burst is drained.</summary>
+        private void QueueScrollTo(int y)
+        {
+            _pendingScroll = Math.Max(0, Math.Min(MaxScroll, y));
+            if (_applyPosted) return;
+            _applyPosted = true;
+            if (IsHandleCreated)
+            {
+                try { BeginInvoke((Action)ApplyPendingScroll); return; }
+                catch { }
+            }
+            ApplyPendingScroll();
+        }
+
+        private void ApplyPendingScroll()
+        {
+            _applyPosted = false;
+            int y = _pendingScroll;
+            _pendingScroll = -1;
+            if (y >= 0)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                ScrollTo(y);
+                Ultra.Core.Perf.Mark($"apply scroll={_scroll} call={sw.Elapsed.TotalMilliseconds:0.0}ms");
+            }
         }
     }
 
