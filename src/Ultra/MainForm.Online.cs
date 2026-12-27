@@ -562,15 +562,19 @@ namespace Ultra.Controls
         /// <summary>Entry point for files/URLs forwarded from a second instance.</summary>
         public void HandleExternalArgs(string[] args)
         {
-            if (args == null) return;
-            foreach (var a in args)
+            // A second launch (shortcut / taskbar / file) must bring a hidden-to-tray window back.
+            if (_hiddenToTray) RestoreFromTray();
+            if (args != null)
             {
-                if (string.IsNullOrWhiteSpace(a)) continue;
-                if (a == "--compact") continue;
-                if (_compactVisible) ExitCompact();
-                if (IsUrl(a)) OpenUrl(a, null);
-                else if (Directory.Exists(a)) OpenFolder(a);
-                else if (File.Exists(a)) ActOpenFiles(new[] { a });
+                foreach (var a in args)
+                {
+                    if (string.IsNullOrWhiteSpace(a)) continue;
+                    if (a == "--compact") continue;
+                    if (_compactVisible) ExitCompact();
+                    if (IsUrl(a)) OpenUrl(a, null);
+                    else if (Directory.Exists(a)) OpenFolder(a);
+                    else if (File.Exists(a)) ActOpenFiles(new[] { a });
+                }
             }
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();

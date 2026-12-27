@@ -52,6 +52,13 @@ namespace Ultra.Controls
         private bool _exiting;
         private bool _addedFilter;
 
+        // tray («Оставлять в трее»)
+        private bool _trayAdded;
+        private bool _hiddenToTray;
+        private FormWindowState _trayPrevState;
+        private bool _trayBalloonShown;
+        private readonly int _taskbarCreatedMsg = (int)NativeMethods.RegisterWindowMessage("TaskbarCreated");
+
         // stage
         private bool _showHome = true;
         private bool _audioMode;
@@ -232,6 +239,7 @@ namespace Ultra.Controls
             if (_settingsPanel.Visible) _settingsPanel.Rebuild();
             _topBar.Invalidate();
             _compact?.Invalidate();
+            UpdateTrayIcon();
             Invalidate(true);
         }
 
@@ -575,7 +583,121 @@ namespace Ultra.Controls
                 m.Result = IntPtr.Zero;
                 return;
             }
+            if (m.Msg == NativeMethods.WM_TRAYICON)
+            {
+                int ev = (int)((long)m.LParam & 0xFFFF);
+                if (ev == NativeMethods.WM_LBUTTONUP || ev == NativeMethods.WM_LBUTTONDBLCLK) RestoreFromTray();
+                else if (ev == NativeMethods.WM_RBUTTONUP) ShowTrayMenu();
+                return;
+            }
+            if (_taskbarCreatedMsg != 0 && m.Msg == _taskbarCreatedMsg && _trayAdded)
+            {
+                // Explorer restarted: the notification icon is gone — add it again.
+                _trayAdded = false;
+                AddTrayIcon();
+            }
             base.WndProc(ref m);
+        }
+
+        // ================= Tray («Оставлять в трее») =================
+        private const int TrayIconId = 1;
+
+        private void UpdateTrayIcon()
+        {
+            bool want = S != null && S.MinimizeToTray && !_exiting && IsHandleCreated;
+            if (want && !_trayAdded) AddTrayIcon();
+            else if (!want && _trayAdded) RemoveTrayIcon();
+        }
+
+        private NativeMethods.NOTIFYICONDATA NewTrayData()
+        {
+            return new NativeMethods.NOTIFYICONDATA
+            {
+                cbSize = Marshal.SizeOf(typeof(NativeMethods.NOTIFYICONDATA)),
+                hWnd = Handle,
+                uID = TrayIconId,
+                uCallbackMessage = NativeMethods.WM_TRAYICON,
+                hIcon = Icon != null ? Icon.Handle : IntPtr.Zero,
+                szTip = "Ultra — медиаплеер",
+            };
+        }
+
+        private void AddTrayIcon()
+        {
+            try
+            {
+                var nid = NewTrayData();
+                nid.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP;
+                if (NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_ADD, ref nid) != 0) _trayAdded = true;
+            }
+            catch { }
+        }
+
+        private void RemoveTrayIcon()
+        {
+            try
+            {
+                var nid = NewTrayData();
+                NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_DELETE, ref nid);
+            }
+            catch { }
+            _trayAdded = false;
+        }
+
+        private void ShowTrayBalloon(string title, string text)
+        {
+            try
+            {
+                var nid = NewTrayData();
+                nid.uFlags = NativeMethods.NIF_INFO;
+                nid.szInfoTitle = title;
+                nid.szInfo = text;
+                nid.dwInfoFlags = 1; // NIIF_INFO
+                NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_MODIFY, ref nid);
+            }
+            catch { }
+        }
+
+        /// <summary>Hides the window into the notification area, keeping the player alive so that
+        /// restoring it is instantaneous (no relaunch, no re-init of mpv).</summary>
+        private void HideToTray()
+        {
+            if (_hiddenToTray) return;
+            _hiddenToTray = true;
+            _trayPrevState = WindowState;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            if (!_trayAdded) AddTrayIcon();
+            Hide();
+            if (!_trayBalloonShown)
+            {
+                _trayBalloonShown = true;
+                ShowTrayBalloon("Ultra остаётся в трее", "Клик по значку вернёт окно. Выход — правая кнопка мыши.");
+            }
+        }
+
+        public void RestoreFromTray()
+        {
+            if (!_hiddenToTray) return;
+            _hiddenToTray = false;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Show();
+            if (_trayPrevState == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
+            Activate();
+            try { NativeMethods.SetForegroundWindow(Handle); } catch { }
+            LayoutChildren();
+            Invalidate(true);
+        }
+
+        private void ShowTrayMenu()
+        {
+            var entries = new List<MenuEntry>
+            {
+                new MenuEntry { Text = _hiddenToTray ? "Открыть Ultra" : "Показать окно", Click = RestoreFromTray },
+                new MenuEntry { Separator = true },
+                new MenuEntry { Text = "Выход", Click = ExitApplication },
+            };
+            try { MenuPopup.Show(this, entries, Cursor.Position); }
+            catch { }
         }
 
         // struct copies to avoid ambiguity
@@ -599,6 +721,7 @@ namespace Ultra.Controls
             catch { }
             _video.CreateControl();
             if (!_addedFilter) { Application.AddMessageFilter(new MouseKbFilter(this)); _addedFilter = true; }
+            UpdateTrayIcon();
             Perf.Mark("handle created");
         }
 
@@ -695,6 +818,14 @@ namespace Ultra.Controls
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             Perf.Mark($"formclosing reason={e.CloseReason} exiting={_exiting} home={_showHome} cur={_current != null} cth={S.CloseToHome}");
+            if (!_exiting && (e.CloseReason == CloseReason.TaskManagerClosing || e.CloseReason == CloseReason.WindowsShutDown))
+            {
+                // External close (Task Manager «End task», Windows shutdown): still save state and shut down cleanly
+                // instead of letting the default FormClosing path drop positions/settings.
+                e.Cancel = true;
+                ExitApplication();
+                return;
+            }
             if (!_exiting && e.CloseReason == CloseReason.UserClosing)
             {
                 // With CloseToHome on, the first × only returns to the home screen; the app closes
@@ -707,20 +838,29 @@ namespace Ultra.Controls
                     return;
                 }
                 e.Cancel = true;
-                _exiting = true;
-                try { if (_compactVisible) _compact.HideCompact(); } catch { }
-                try { SaveCurrentPosition(true); } catch { }
-                try { SaveWindowPlacement(); } catch { }
-                try { S.Save(); Store.SavePositions(); } catch { }
-                try { CancelResolveInternal(); } catch { }
-                try { _downloadCts?.Cancel(); } catch { }
-                try { _uiTimer.Stop(); _overlayTimer.Stop(); _saveTimer.Stop(); } catch { }
-                try { Player?.Dispose(); } catch { }
-                try { _compact?.Dispose(); } catch { }
-                BeginInvoke((Action)(() => Application.Exit()));
+                if (S.MinimizeToTray) { HideToTray(); return; }
+                ExitApplication();
                 return;
             }
             base.OnFormClosing(e);
+        }
+
+        /// <summary>Full, final shutdown (used by the × on the home screen, the tray menu «Выход» and Ctrl+Q with tray off).</summary>
+        private void ExitApplication()
+        {
+            if (_exiting) return;
+            _exiting = true;
+            try { if (_compactVisible) _compact.HideCompact(); } catch { }
+            try { SaveCurrentPosition(true); } catch { }
+            try { SaveWindowPlacement(); } catch { }
+            try { S.Save(); Store.SavePositions(); } catch { }
+            try { CancelResolveInternal(); } catch { }
+            try { _downloadCts?.Cancel(); } catch { }
+            try { _uiTimer.Stop(); _overlayTimer.Stop(); _saveTimer.Stop(); } catch { }
+            try { RemoveTrayIcon(); } catch { }
+            try { Player?.Dispose(); } catch { }
+            try { _compact?.Dispose(); } catch { }
+            BeginInvoke((Action)(() => Application.Exit()));
         }
     }
 }

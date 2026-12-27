@@ -206,7 +206,7 @@ namespace Ultra.Controls
 
             // ---------------- Оформление ----------------
             Section("Оформление");
-            LabeledSegmented("Стиль интерфейса", "Ultra — цветной; Строфы — монохромный, Golos Text и JetBrains Mono", new[] { "Ultra", "Строфы" }, s.Style == "strofy" ? 1 : 0, i =>
+            LabeledSegmented("Стиль интерфейса", "Ultra — цветной; Монохром — чёрно-белый, Golos Text и JetBrains Mono", new[] { "Ultra", "Монохром" }, s.Style == "strofy" ? 1 : 0, i =>
             {
                 s.Style = i == 1 ? "strofy" : "ultra";
                 _main.OnSettingsChanged();
@@ -346,6 +346,11 @@ namespace Ultra.Controls
             Toggle("Закрывать в два клика", "Первый клик по × возвращает на главную, повторный — закрывает плеер", s.CloseToHome, v =>
             {
                 s.CloseToHome = v;
+                _main.OnSettingsChanged();
+            });
+            Toggle("Оставлять в трее", "При закрытии Ultra остаётся работать в трее — клик по значку мгновенно возвращает окно", s.MinimizeToTray, v =>
+            {
+                s.MinimizeToTray = v;
                 _main.OnSettingsChanged();
             });
 

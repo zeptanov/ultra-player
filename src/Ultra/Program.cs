@@ -19,6 +19,14 @@ namespace Ultra
         private const string PipeName = "UltraMediaPlayer.Pipe";
         private static volatile MainForm _main;
 
+        // Optional profile suffix (ULTRA_PROFILE=<name>) plus ULTRA_DATA_DIR (see Settings.ResolveDataDir):
+        // lets a second, isolated instance run next to the main one (tests, portable setups).
+        private static string ProfileSuffix()
+        {
+            var p = Environment.GetEnvironmentVariable("ULTRA_PROFILE");
+            return string.IsNullOrEmpty(p) ? "" : "." + p;
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -34,7 +42,7 @@ namespace Ultra
             catch { }
 
             bool createdNew;
-            using (var mutex = new Mutex(true, MutexName, out createdNew))
+            using (var mutex = new Mutex(true, MutexName + ProfileSuffix(), out createdNew))
             {
                 if (!createdNew)
                 {
@@ -75,7 +83,7 @@ namespace Ultra
                 {
                     try
                     {
-                        using (var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None))
+                        using (var server = new NamedPipeServerStream(PipeName + ProfileSuffix(), PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None))
                         {
                             server.WaitForConnection();
                             var list = new List<string>();
@@ -86,8 +94,10 @@ namespace Ultra
                             }
                             var arr = list.ToArray();
                             var m = _main;
-                            if (m != null && arr.Length > 0)
+                            if (m != null)
                             {
+                                // Even with no file arguments ("--activate" only) the running window must come back
+                                // (e.g. from the tray or minimized), so always forward.
                                 try
                                 {
                                     if (m.IsHandleCreated) m.BeginInvoke((Action)(() => m.HandleExternalArgs(arr)));
@@ -109,7 +119,7 @@ namespace Ultra
         {
             try
             {
-                using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
+                using (var client = new NamedPipeClientStream(".", PipeName + ProfileSuffix(), PipeDirection.Out))
                 {
                     client.Connect(1500);
                     using (var sw = new StreamWriter(client, new UTF8Encoding(false)) { AutoFlush = true })

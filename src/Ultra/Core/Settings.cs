@@ -11,7 +11,7 @@ namespace Ultra.Core
     {
         public string Theme = "dark";          // dark | light
         public string Accent = "indigo";        // indigo | teal | amber | rose
-        public string Style = "ultra";          // ultra (accent colours) | strofy (monochrome, Golos Text)
+        public string Style = "strofy";         // strofy = «Монохром» (default), ultra — accent colours
         public string Hwdec = "auto-safe";      // auto-safe | auto | no
         public double Volume = 100;
         public bool Muted;
@@ -36,6 +36,7 @@ namespace Ultra.Core
         public string Quality = "auto";         // auto | 720 | 1080 | 1440 | 2160 | best
         public bool RegisterFiles = true;      // register Ultra as a candidate handler for media extensions
         public bool CloseToHome = true;        // first × returns to the home screen, the next one closes the app
+        public bool MinimizeToTray = false;    // closing the window keeps Ultra running in the system tray
 
         // Runtime-only
         [ScriptIgnore] public bool Portable;
@@ -58,6 +59,9 @@ namespace Ultra.Core
 
         public static string ResolveDataDir()
         {
+            // Explicit data directory override (isolated test profile / portable setups).
+            string envDir = Environment.GetEnvironmentVariable("ULTRA_DATA_DIR");
+            if (!string.IsNullOrEmpty(envDir)) { try { Directory.CreateDirectory(envDir); return envDir; } catch { } }
             if (IsPortable())
             {
                 string d = Path.Combine(PortableRoot, "data");
@@ -147,6 +151,7 @@ namespace Ultra.Core
             if (d.TryGetValue("Quality", out v) && (v as string) is string q && (q == "auto" || q == "720" || q == "1080" || q == "1440" || q == "2160" || q == "best")) s.Quality = q;
             if (d.TryGetValue("RegisterFiles", out v) && BoolVal(v) is bool rf) s.RegisterFiles = rf;
             if (d.TryGetValue("CloseToHome", out v) && BoolVal(v) is bool cth) s.CloseToHome = cth;
+            if (d.TryGetValue("MinimizeToTray", out v) && BoolVal(v) is bool mtt) s.MinimizeToTray = mtt;
         }
 
         public string SettingsPath => Path.Combine(DataDir, "settings.json");
@@ -167,7 +172,7 @@ namespace Ultra.Core
                     ["WinX"] = WinX, ["WinY"] = WinY, ["WinW"] = WinW, ["WinH"] = WinH, ["WinMaximized"] = WinMaximized,
                     ["SaveDir"] = SaveDir, ["YtDlpAutoUpdate"] = YtDlpAutoUpdate, ["YtDlpLastCheck"] = YtDlpLastCheck,
                     ["LastUrl"] = LastUrl, ["LastFile"] = LastFile, ["Quality"] = Quality,
-                    ["RegisterFiles"] = RegisterFiles, ["CloseToHome"] = CloseToHome,
+                    ["RegisterFiles"] = RegisterFiles, ["CloseToHome"] = CloseToHome, ["MinimizeToTray"] = MinimizeToTray,
                 };
                 AtomicWrite(SettingsPath, ser.Serialize(d));
             }
@@ -184,6 +189,7 @@ namespace Ultra.Core
             Quality = def.Quality;
             RegisterFiles = def.RegisterFiles;
             CloseToHome = def.CloseToHome;
+            MinimizeToTray = def.MinimizeToTray;
         }
 
         /// <summary>Application version as shown in UI (single source of truth).</summary>

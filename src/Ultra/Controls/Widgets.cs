@@ -440,38 +440,55 @@ namespace Ultra.Controls
         protected override void OnClick(EventArgs e) { Toggle(); base.OnClick(e); }
         private void Toggle() { Checked = !Checked; Invalidate(); CheckedChanged?.Invoke(Checked); }
 
+        /// <summary>Thick rounded tick drawn as a polyline: the thin Segoe glyph was barely visible in
+        /// the 16 px monochrome box.</summary>
+        private static void DrawCheck(Graphics g, Color color, RectangleF box)
+        {
+            float w = Math.Max(2.2f, box.Width * 0.165f);
+            using (var pen = new Pen(color, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            {
+                var pts = new[]
+                {
+                    new PointF(box.X + box.Width * 0.22f, box.Y + box.Height * 0.52f),
+                    new PointF(box.X + box.Width * 0.42f, box.Y + box.Height * 0.72f),
+                    new PointF(box.X + box.Width * 0.78f, box.Y + box.Height * 0.29f),
+                };
+                g.DrawLines(pen, pts);
+            }
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
             if (t.Strofy)
             {
-                // «Строфы»: compact 16px square, 3px radius, ink fill with onInk check mark.
-                float box = Ui.Pf(16);
+                // «Строфы»: compact square, 3px radius, ink fill with onInk check mark.
+                float box = Ui.Pf(18);
                 float y = (Height - box) / 2f;
                 var r = new RectangleF(Ui.Pf(2), y, box, box);
                 if (_hover && Enabled) Ui.FillRound(g, t.SurfaceHi, new RectangleF(r.X - Ui.Pf(4), y - Ui.Pf(4), box + Ui.Pf(8), box + Ui.Pf(8)), Ui.Pf(6));
                 if (Checked)
                 {
-                    Ui.FillRound(g, t.Accent, r, Ui.Pf(3));
-                    Ico.Draw(g, Ico.Check, t.OnAccent, r.X + box / 2, r.Y + box / 2 + 0.5f, Ui.Pf(12));
+                    Ui.FillRound(g, t.Accent, r, Ui.Pf(3.5f));
+                    DrawCheck(g, t.OnAccent, r);
                 }
                 else
                 {
-                    Ui.StrokeRound(g, _hover ? t.Text2 : t.Text3, r, Ui.Pf(3), Math.Max(1f, Ui.Pf(1.2f)));
+                    Ui.StrokeRound(g, _hover ? t.Text2 : t.Text3, r, Ui.Pf(3.5f), Math.Max(1.2f, Ui.Pf(1.5f)));
                 }
                 if (Focused && ShowFocusCues) Ui.StrokeRound(g, t.Text, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(6), 1.5f);
                 if (!string.IsNullOrEmpty(Text))
                     Ui.DrawText(g, Text, Ui.Font(13f), Enabled ? t.Text : t.Text3, new RectangleF(r.Right + Ui.Pf(10), 0, Width - r.Right - Ui.Pf(10), Height), Ui.SfLeft);
                 return;
             }
-            float bx = Ui.Pf(20);
+            float bx = Ui.Pf(22);
             float by = (Height - bx) / 2f;
             var rr = new RectangleF(Ui.Pf(2), by, bx, bx);
             if (Checked)
             {
                 Ui.FillRound(g, t.Accent, rr, Ui.Pf(6));
-                Ico.Draw(g, Ico.Check, t.OnAccent, rr.X + bx / 2, rr.Y + bx / 2 + 0.5f, Ui.Pf(16));
+                DrawCheck(g, t.OnAccent, rr);
             }
             else
             {
@@ -655,6 +672,21 @@ namespace Ultra.Controls
             TabStop = false;
             Content = new ContentPanel { Location = new Point(0, 0), BackColor = BackColor };
             Controls.Add(Content);
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                // WS_EX_COMPOSITED: Windows paints the viewport, the content panel and every child
+                // control bottom-up into ONE off-screen buffer and blits it as a single frame.
+                // Without it a fast wheel burst moved Content several times faster than the
+                // individual labels could repaint, so stale rows showed on top of each other
+                // ("smearing" / "elements loading in").
+                cp.ExStyle |= 0x02000000;
+                return cp;
+            }
         }
 
         protected override void OnBackColorChanged(EventArgs e)

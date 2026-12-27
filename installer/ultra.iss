@@ -5,7 +5,7 @@
 ; удаляется автоматически.
 
 #define MyAppName "Ultra"
-#define MyAppVersion "1.3.1"
+#define MyAppVersion "1.3.2"
 #define MyAppPublisher "Ultra"
 #define MyAppExeName "Ultra.exe"
 #define MyAppId "{7C4B8E62-5B93-4C0E-9F1D-2A6D8E4A1C37}"

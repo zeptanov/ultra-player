@@ -128,7 +128,8 @@ namespace Ultra.Native
             public IntPtr hBalloonIcon;
         }
         public const int NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2;
-        public const int NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4;
+        public const int NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4, NIF_INFO = 0x10;
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string lpString);
         public const int WM_TRAYICON = 0x8001;
         public const int WM_CONTEXTMENU = 0x007B;
         public const int WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205, WM_LBUTTONDBLCLK = 0x0203;
