@@ -66,7 +66,7 @@ namespace Ultra.Controls
             BtnDownload = Make(Ico.Download, "Скачать видео", () => _main.ActDownloadCurrent(), 22f);
             BtnQueueClose = Make(Ico.Close, "Закрыть очередь", () => _main.TogglePlaylist(false), 22f);
 
-            AutoNext = new ToggleChip { Caption = "Автовоспроизведение следующего", Visible = false, TabStop = true };
+            AutoNext = new ToggleChip { Caption = "Автовоспроизведение следующего", Glyph = Ico.QueuePlayNext, Visible = false, TabStop = true };
             AutoNext.Changed += v =>
             {
                 var s = Settings.Current;
@@ -77,7 +77,7 @@ namespace Ultra.Controls
             Controls.Add(AutoNext);
             AttachTip(AutoNext, "Когда файл заканчивается, включать следующий из очереди");
 
-            AspectLock = new ToggleChip { Caption = "Соотношение как у видео", Visible = false, TabStop = true };
+            AspectLock = new ToggleChip { Caption = "Соотношение как у видео", Glyph = Ico.Aspect, Visible = false, TabStop = true };
             AspectLock.Changed += v =>
             {
                 var s = Settings.Current;
@@ -356,33 +356,47 @@ namespace Ultra.Controls
             }
 
             // Left of the transport cluster (video bar only): autoplay-next switch + aspect-ratio lock,
-            // under the seek row. Both are shown only when their captions fit in full.
+            // under the seek row. Both carry a function icon; when the captions do not fit together the
+            // chips drop the captions (icon-only) instead of vanishing — the tooltip still explains them.
             AutoNext.Visible = false;
             AspectLock.Visible = false;
             if (!audio)
             {
                 float centerLeft = cx - total / 2f;
-                int availLeft = (int)(centerLeft - Ui.P(12) - pad);
-                int wAuto = Math.Min(Ui.P(310), AutoNext.PreferredWidth());
-                int wAsp = Math.Min(Ui.P(280), AspectLock.PreferredWidth());
-                int chipH = Ui.P(26), chipY = (int)(cyB - chipH / 2f), gapC = Ui.P(8);
-                int curX = pad;
-                bool bothFit = wAuto + gapC + wAsp <= availLeft;
-                bool autoFit = wAuto <= availLeft;
-                if (bothFit || (autoFit && wAsp > availLeft - wAuto - gapC))
+                int availLeft = (int)(centerLeft - Ui.P(10) - pad);
+                int chipH = Ui.P(26), chipY = (int)(cyB - chipH / 2f), gapC = Ui.P(6);
+                int wAutoFull = Math.Min(Ui.P(340), AutoNext.PreferredWidth(false));
+                int wAspFull = Math.Min(Ui.P(300), AspectLock.PreferredWidth(false));
+                int wAutoIco = AutoNext.PreferredWidth(true);
+                int wAspIco = AspectLock.PreferredWidth(true);
+                bool full = wAutoFull + gapC + wAspFull <= availLeft;
+                if (AutoNext.IconOnly != !full || AspectLock.IconOnly != !full)
                 {
-                    var ac = new Rectangle(curX, chipY, wAuto, chipH);
-                    if (AutoNext.Bounds != ac) AutoNext.Bounds = ac;
-                    AutoNext.Visible = true;
-                    AutoNext.BringToFront();
-                    curX += wAuto + gapC;
+                    AutoNext.IconOnly = !full;
+                    AspectLock.IconOnly = !full;
+                    AutoNext.Invalidate();
+                    AspectLock.Invalidate();
                 }
-                if (bothFit || (!autoFit && wAsp <= availLeft))
+                int wA = full ? wAutoFull : wAutoIco;
+                int wB = full ? wAspFull : wAspIco;
+                int curX = pad;
+                void Chip(ToggleChip c, int cw)
                 {
-                    var rc = new Rectangle(curX, chipY, wAsp, chipH);
-                    if (AspectLock.Bounds != rc) AspectLock.Bounds = rc;
-                    AspectLock.Visible = true;
-                    AspectLock.BringToFront();
+                    var rc = new Rectangle(curX, chipY, cw, chipH);
+                    if (c.Bounds != rc) c.Bounds = rc;
+                    c.Visible = true;
+                    c.BringToFront();
+                    curX += cw + gapC;
+                }
+                if (wA + gapC + wB <= availLeft)
+                {
+                    Chip(AutoNext, wA);
+                    Chip(AspectLock, wB);
+                }
+                else if (wA <= availLeft)
+                {
+                    // Extremely narrow bar: at least autoplay-next stays reachable.
+                    Chip(AutoNext, wA);
                 }
             }
 

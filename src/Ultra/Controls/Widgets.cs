@@ -504,12 +504,25 @@ namespace Ultra.Controls
         }
     }
 
-    /// <summary>Compact pill switch with a caption, used in the control bar (e.g. autoplay next).</summary>
+    /// <summary>Compact pill switch with a leading function icon and an optional caption, used in the control bar
+    /// (autoplay next, aspect-ratio lock). Toggling animates the knob with a spring overshoot, pops/rotates the
+    /// icon and sends a ripple ring out of the track. With IconOnly the caption is dropped (tooltip still explains
+    /// the switch), so the toggles stay visible on narrow windows instead of disappearing.</summary>
     internal sealed class ToggleChip : Control
     {
         private bool _on;
         private bool _hover;
+        private float _pos;          // animated knob position: 0 = off, 1 = on (briefly overshoots)
+        private float _fromPos;      // knob position when the current slide started
+        private double _knobStart = -1, _popStart = -1, _ripStart = -1;   // seconds on _clock; < 0 = idle
+        private bool _popOn;         // direction of the running icon pop
+        private float _hoverT;       // smoothed hover wash 0..1
+        private System.Windows.Forms.Timer _anim;
+        private readonly System.Diagnostics.Stopwatch _clock = new System.Diagnostics.Stopwatch();
+
         public string Caption = "";
+        public string Glyph = "";    // Material icon shown left of the switch (function hint)
+        public bool IconOnly;        // draw the icon + switch only, without the caption
         public event Action<bool> Changed;
 
         public ToggleChip()
@@ -526,50 +539,215 @@ namespace Ultra.Controls
         {
             if (_on == v) return;
             _on = v;
+            StartSlide();
             Invalidate();
             if (raise) Changed?.Invoke(v);
         }
 
-        public int PreferredWidth()
+        private string _measCaption;
+        private bool _measStrofy;
+        private float _measScale = -1f;
+        private int _measWidth = -1;
+
+        // Measure with the same GDI+ engine that DrawString uses: TextRenderer (GDI) under-reports the
+        // width of the mono font (Строфы), and the caption ended up with an ellipsis.
+        private int MeasureCaption()
         {
             var t = Theme.Current;
-            var f = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
-            int tw = string.IsNullOrEmpty(Caption) ? 0 : TextRenderer.MeasureText(Caption, f).Width;
-            // Small safety margin: DrawString (GDI+) runs a little wider than TextRenderer (GDI) for the mono font.
-            return Ui.P(30) + (tw > 0 ? tw + Ui.P(8) + Ui.P(8) : 0) + Ui.P(16);
+            if (_measWidth >= 0 && _measCaption == Caption && _measStrofy == t.Strofy && _measScale == Ui.Scale) return _measWidth;
+            _measCaption = Caption ?? "";
+            _measStrofy = t.Strofy;
+            _measScale = Ui.Scale;
+            int w = 0;
+            if (!string.IsNullOrEmpty(Caption))
+            {
+                var f = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
+                using (var bmp = new Bitmap(1, 1))
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    // Default StringFormat (not GenericTypographic): DrawString's fit check uses this width,
+                    // and the typographic variant under-reports it by ~10 px for the mono font.
+                    var sz = g.MeasureString(Caption, f);
+                    w = (int)Math.Ceiling(sz.Width) + Ui.P(6);
+                }
+            }
+            _measWidth = w;
+            return w;
         }
 
-        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        /// <summary>Width of the chip: icon + switch + caption (or without the caption when iconOnly).</summary>
+        public int PreferredWidth(bool iconOnly = false)
+        {
+            int left = Ui.P(6) + (string.IsNullOrEmpty(Glyph) ? 0 : Ui.P(16) + Ui.P(5));
+            int track = Ui.P(32);
+            int tw = iconOnly ? 0 : MeasureCaption();
+            return left + track + (tw > 0 ? Ui.P(8) + tw + Ui.P(8) : Ui.P(5));
+        }
+
+        // ---------------- animation ----------------
+        private void EnsureTimer()
+        {
+            if (!_clock.IsRunning) _clock.Start();
+            if (_anim == null)
+            {
+                _anim = new System.Windows.Forms.Timer { Interval = 15 };
+                _anim.Tick += (s, e) => AnimTick();
+            }
+            if (!_anim.Enabled) _anim.Start();
+        }
+
+        private void StartSlide()
+        {
+            EnsureTimer();
+            _fromPos = _pos;
+            _popOn = _on;
+            double now = _clock.Elapsed.TotalSeconds;
+            _knobStart = now; _popStart = now; _ripStart = now;
+        }
+
+        private void Toggle()
+        {
+            _on = !_on;
+            StartSlide();
+            Invalidate();
+            Changed?.Invoke(_on);
+        }
+
+        private static float EaseOutBack(float x)
+        {
+            const float c1 = 1.70158f, c3 = c1 + 1f;
+            float y = x - 1f;
+            return 1f + c3 * y * y * y + c1 * y * y;
+        }
+
+        private void AnimTick()
+        {
+            double now = _clock.Elapsed.TotalSeconds;
+            float target = _on ? 1f : 0f;
+            if (_knobStart >= 0)
+            {
+                float t = (float)((now - _knobStart) / 0.26);
+                if (t >= 1f) { _pos = target; _knobStart = -1; }
+                else _pos = _fromPos + (target - _fromPos) * EaseOutBack(t);
+            }
+            if (_popStart >= 0 && now - _popStart >= 0.36) _popStart = -1;
+            if (_ripStart >= 0 && now - _ripStart >= 0.46) _ripStart = -1;
+            float ht = _hover ? 1f : 0f;
+            _hoverT += (ht - _hoverT) * 0.35f;
+            if (Math.Abs(ht - _hoverT) < 0.02f) _hoverT = ht;
+            bool active = _knobStart >= 0 || _popStart >= 0 || _ripStart >= 0 || _hoverT != ht;
+            if (!active)
+            {
+                try { _anim.Stop(); } catch { }
+            }
+            Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { try { _anim?.Dispose(); } catch { } _anim = null; }
+            base.Dispose(disposing);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; EnsureTimer(); Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; EnsureTimer(); Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
-        protected override bool IsInputKey(Keys k) { if (k == Keys.Space) return true; return base.IsInputKey(k); }
-        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space) { _on = !_on; Invalidate(); Changed?.Invoke(_on); e.Handled = true; } base.OnKeyDown(e); }
-        protected override void OnClick(EventArgs e) { _on = !_on; Invalidate(); Changed?.Invoke(_on); base.OnClick(e); }
+        protected override bool IsInputKey(Keys k) { if (k == Keys.Space || k == Keys.Enter) return true; return base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { Toggle(); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+        protected override void OnClick(EventArgs e) { Toggle(); base.OnClick(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
+            int w = Width, h = Height;
+            float cy = h / 2f;
             Color fg = Enabled ? ForeColor : Color.FromArgb(120, ForeColor);
-            int cy = Height / 2;
-            float trackW = Ui.Pf(30), trackH = Ui.Pf(16);
-            var track = new RectangleF(Ui.Pf(2), cy - trackH / 2f, trackW, trackH);
+            float pos = Math.Max(0f, Math.Min(1f, _pos));
+            float posRaw = _pos;
+            float hov = _hoverT;
+
+            // hover wash
+            if (hov > 0.01f)
+                Ui.FillRound(g, Color.FromArgb((int)(20 * hov), fg.R, fg.G, fg.B), new RectangleF(0, 0, w, h), Ui.Pf(7));
+
+            float padL = Ui.Pf(6);
+            bool hasGlyph = !string.IsNullOrEmpty(Glyph);
+            float glyphBox = Ui.Pf(16), glyphGap = Ui.Pf(5);
+            float trackW = Ui.Pf(32), trackH = Ui.Pf(18);
+            float trackX = padL + (hasGlyph ? glyphBox + glyphGap : 0f);
+            var track = new RectangleF(trackX, cy - trackH / 2f, trackW, trackH);
+
+            // ripple ring expanding from the switch after a toggle
+            if (_ripStart >= 0)
+            {
+                float rt = (float)((_clock.Elapsed.TotalSeconds - _ripStart) / 0.46);
+                if (rt < 1f)
+                {
+                    float grow = Ui.Pf(5) * rt;
+                    int a = (int)(115 * (1f - rt) * (1f - rt));
+                    if (a > 2)
+                        Ui.StrokeRound(g, Color.FromArgb(a, fg.R, fg.G, fg.B), new RectangleF(track.X - grow, track.Y - grow, track.Width + grow * 2, track.Height + grow * 2), (trackH + grow * 2) / 2f, Math.Max(1f, Ui.Pf(1.4f)));
+                }
+            }
+
             Color surface = Parent != null && Parent.BackColor.A > 200 ? Parent.BackColor : t.Bg;
-            if (_on)
-                Ui.FillRound(g, fg, track, trackH / 2f);
-            else
-                Ui.StrokeRound(g, Color.FromArgb(_hover ? 170 : 110, fg), track, trackH / 2f, Math.Max(1.2f, Ui.Pf(1.3f)));
-            float kd = Ui.Pf(11f);
-            float kx = _on ? track.Right - kd - Ui.Pf(2.5f) : track.X + Ui.Pf(2.5f);
+
+            // track: outlined when off, ink-filled when on
+            Color offFill = Color.FromArgb((int)(24 + 24 * hov), fg.R, fg.G, fg.B);
+            Color offStroke = Color.FromArgb((int)(105 + 60 * hov), fg.R, fg.G, fg.B);
+            Color trackFill = Ui.Blend(offFill, Color.FromArgb(255, fg.R, fg.G, fg.B), pos);
+            Color trackStroke = Ui.Blend(offStroke, Color.FromArgb(255, fg.R, fg.G, fg.B), pos);
+            Ui.FillRound(g, trackFill, track, trackH / 2f);
+            Ui.StrokeRound(g, trackStroke, track, trackH / 2f, Math.Max(1.2f, Ui.Pf(1.3f)));
+
+            // knob: slides with a spring; cut-out surface colour when on
+            float kd = trackH - Ui.Pf(4);
+            float travel = trackW - Ui.Pf(4) - kd;
+            float kx = track.X + Ui.Pf(2) + travel * posRaw;
+            kx = Math.Max(track.X + Ui.Pf(1.5f), Math.Min(track.Right - Ui.Pf(1.5f) - kd, kx));
             var knob = new RectangleF(kx, cy - kd / 2f, kd, kd);
-            Ui.FillRound(g, _on ? surface : Color.FromArgb(_hover ? 210 : 160, fg), knob, kd / 2f);
-            if (Focused && ShowFocusCues) Ui.StrokeRound(g, fg, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.Pf(6), 1.2f);
-            if (!string.IsNullOrEmpty(Caption))
+            Color knobOff = Color.FromArgb((int)(150 + 60 * hov), fg.R, fg.G, fg.B);
+            Color knobColor = Ui.Blend(knobOff, surface, pos);
+            Ui.FillRound(g, knobColor, knob, kd / 2f);
+
+            // leading function icon: muted when off, full ink when on; pops + tilts on toggle
+            if (hasGlyph)
+            {
+                float pop = _popStart >= 0 ? (float)((_clock.Elapsed.TotalSeconds - _popStart) / 0.36) : 1f;
+                if (pop > 1f) pop = 1f;
+                float bump = pop < 1f ? (float)Math.Sin(Math.PI * pop) : 0f;
+                float scale = 1f + (_popOn ? 0.30f : -0.20f) * bump;
+                float rot = pop < 1f ? (_popOn ? -18f : 14f) * (1f - pop) : 0f;
+                Color iconOff = Color.FromArgb(170, fg.R, fg.G, fg.B);
+                Color iconColor = Ui.Blend(iconOff, Color.FromArgb(255, fg.R, fg.G, fg.B), pos);
+                if (!Enabled) iconColor = Color.FromArgb(105, fg.R, fg.G, fg.B);
+                var st = g.Save();
+                g.TranslateTransform(padL + glyphBox / 2f, cy);
+                if (rot != 0f) g.RotateTransform(rot);
+                if (scale != 1f) g.ScaleTransform(scale, scale);
+                Ico.Draw(g, Glyph, iconColor, 0f, 0f, glyphBox);
+                g.Restore(st);
+            }
+
+            if (!IconOnly && !string.IsNullOrEmpty(Caption))
             {
                 var f = t.Strofy ? Ui.Mono(11.5f) : Ui.Font(12f);
-                Ui.DrawText(g, Caption, f, fg, new RectangleF(track.Right + Ui.Pf(8), 0, Width - track.Right - Ui.Pf(8), Height), Ui.SfLeft);
+                Color capColor = Enabled
+                    ? Ui.Blend(Color.FromArgb(190, fg.R, fg.G, fg.B), Color.FromArgb(255, fg.R, fg.G, fg.B), pos)
+                    : Color.FromArgb(110, fg.R, fg.G, fg.B);
+                float capX = track.Right + Ui.Pf(8);
+                Ui.DrawText(g, Caption, f, capColor, new RectangleF(capX, 0, Width - capX - Ui.Pf(6), Height), Ui.SfLeft);
             }
+
+            if (Focused && ShowFocusCues)
+                Ui.StrokeRound(g, fg, new RectangleF(0.5f, 0.5f, w - 1, h - 1), Ui.Pf(6), 1.2f);
         }
     }
 

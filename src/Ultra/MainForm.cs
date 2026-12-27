@@ -381,7 +381,7 @@ namespace Ultra.Controls
             {
                 _video.Bounds = content;
                 _video.SendToBack();
-                int bw = Math.Min(Math.Max(Ui.P(200), content.Width - Ui.P(20)), Ui.P(1240));
+                int bw = Math.Min(Math.Max(Ui.P(200), content.Width - Ui.P(20)), Ui.P(1500));
                 _videoBar.SetBounds(content.X + (content.Width - bw) / 2, content.Bottom - Ui.P(98), bw, Ui.P(90));
                 _videoBar.Visible = _overlayVisible;
                 if (_overlayVisible) _videoBar.BringToFront();

@@ -635,6 +635,8 @@ namespace Ultra.Core
         {
             error = null; outFile = null;
             Directory.CreateDirectory(outDir);
+            // Same URL normalisation as Extract: VK /live-… links redirect to badbrowser.php in yt-dlp.
+            url = NormalizeExtractorUrl(url);
             var args = new List<string>
             {
                 "--newline", "--no-color", "--no-playlist", "--no-call-home", "--progress", "--no-simulate", "--print", "after_move:filepath",
@@ -643,8 +645,16 @@ namespace Ultra.Core
             if (!string.IsNullOrEmpty(FfmpegPath)) { args.Add("--ffmpeg-location"); args.Add(FfmpegPath); }
             if (!string.IsNullOrEmpty(cookiesBrowser)) { args.Add("--cookies-from-browser"); args.Add(cookiesBrowser); }
             string q = quality == "best" || quality == "auto" ? "best" : quality;
-            if (q == "best") { args.Add("-f"); args.Add("bv*+ba/b"); }
-            else { args.Add("-f"); args.Add($"bv*[height<={q}]+ba/b[height<={q}]/b"); args.Add("-S"); args.Add($"res:{q}"); }
+            // Prefer H.264/AAC MP4 (like the playback selector): on VK the generic "best" match is the
+            // extra `url1080` https format with unknown codecs, which yt-dlp opens but never downloads
+            // (0 bytes) while the HLS/DASH streams of the same video download fine.
+            if (q == "best") { args.Add("-f"); args.Add("bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*+ba/b"); }
+            else
+            {
+                args.Add("-f");
+                args.Add($"bv*[height<={q}][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<={q}][vcodec^=avc1]/bv*[height<={q}]+ba/b[height<={q}]/b");
+                args.Add("-S"); args.Add($"res:{q}");
+            }
             args.Add("--");
             args.Add(url);
             string stdout, stderr; int exit;
