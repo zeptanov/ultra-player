@@ -593,6 +593,33 @@ namespace Ultra.Core
             return sb.ToString();
         }
 
+        /// <summary>Kills a process together with its children. yt-dlp.exe is a PyInstaller one-file bundle:
+        /// its bootloader spawns a second copy of itself that does the actual work, so Process.Kill() alone
+        /// leaves the worker running (the download continues and the output file stays locked).</summary>
+        private static void KillTree(Process p)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
+                    Arguments = "/PID " + p.Id + " /T /F",
+                    UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                using (var k = Process.Start(psi))
+                {
+                    if (k != null)
+                    {
+                        k.BeginOutputReadLine(); k.BeginErrorReadLine();
+                        k.WaitForExit(4000);
+                    }
+                }
+            }
+            catch { }
+            try { if (!p.HasExited) p.Kill(); } catch { }
+        }
+
         public static void RunProcess(string exe, IEnumerable<string> args, string workDir, CancellationToken ct, out string stdout, out string stderr, out int exit, Action<string> onProgress = null)
         {
             var psi = new ProcessStartInfo
@@ -615,15 +642,17 @@ namespace Ultra.Core
                 p.Start();
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
+                bool cancelled = false;
                 while (!p.WaitForExit(150))
                 {
                     if (ct.IsCancellationRequested)
                     {
-                        try { p.Kill(); } catch { }
+                        cancelled = true;
+                        KillTree(p);
                         break;
                     }
                 }
-                try { p.WaitForExit(); } catch { }
+                try { if (cancelled) p.WaitForExit(5000); else p.WaitForExit(); } catch { }
                 exit = ct.IsCancellationRequested ? -1 : p.ExitCode;
             }
             lock (sbOut) stdout = sbOut.ToString();
