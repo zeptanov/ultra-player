@@ -79,24 +79,23 @@ namespace Ultra.Core
                 };
                 var pv = ParseVersion(r.Tag);
                 r.Version = pv != null ? pv.ToString() : r.Tag;
-                if (dict.TryGetValue("assets", out var av) && av is object[] arr)
+                // JavaScriptSerializer gives JSON arrays as ArrayList for Dictionary<string, object>
+                // (object[] only in some paths) — accept both shapes.
+                foreach (var it in AsList(dict.TryGetValue("assets", out var av) ? av : null))
                 {
-                    foreach (var it in arr)
+                    if (!(it is Dictionary<string, object> a)) continue;
+                    string name = Str(a, "name") ?? "";
+                    string url = Str(a, "browser_download_url") ?? "";
+                    if (url.Length == 0) continue;
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                        name.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        if (!(it is Dictionary<string, object> a)) continue;
-                        string name = Str(a, "name") ?? "";
-                        string url = Str(a, "browser_download_url") ?? "";
-                        if (url.Length == 0) continue;
-                        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                            name.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            r.AssetName = name;
-                            r.AssetUrl = url;
-                            long sz = 0;
-                            if (a.TryGetValue("size", out var sv) && sv != null) { try { sz = Convert.ToInt64(sv, CultureInfo.InvariantCulture); } catch { } }
-                            r.AssetSize = sz;
-                            break;
-                        }
+                        r.AssetName = name;
+                        r.AssetUrl = url;
+                        long sz = 0;
+                        if (a.TryGetValue("size", out var sv) && sv != null) { try { sz = Convert.ToInt64(sv, CultureInfo.InvariantCulture); } catch { } }
+                        r.AssetSize = sz;
+                        break;
                     }
                 }
                 return r;
@@ -156,5 +155,12 @@ namespace Ultra.Core
 
         private static string Str(Dictionary<string, object> d, string k)
             => d.TryGetValue(k, out var v) && v != null ? Convert.ToString(v) : null;
+
+        private static System.Collections.IEnumerable AsList(object o)
+        {
+            if (o is System.Collections.ArrayList al) return al;
+            if (o is object[] arr) return arr;
+            return new object[0];
+        }
     }
 }
