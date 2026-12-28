@@ -373,7 +373,17 @@ namespace Ultra.Controls
             LayoutChildren();
             ShowConnectingDelayed();
             Perf.Mark("stream load: " + (item.Title ?? ""));
-            Player.LoadStream(item.LoadTarget, item.AudioUrl, item.HttpHeaders, 0);
+            _pendingStartToast = false; _pendingStartSec = 0;
+            double resumeAt = 0;
+            if (S.RememberPosition)
+            {
+                double saved = Store.GetPosition(item.Source);
+                double dur = Store.GetDuration(item.Source);
+                // A completed stream (position kept at the duration for the history bar) opens from the start.
+                bool completed = dur > 0 && saved >= dur - 3;
+                if (saved > 3 && !completed) { resumeAt = saved; _pendingStartToast = true; _pendingStartSec = saved; }
+            }
+            Player.LoadStream(item.LoadTarget, item.AudioUrl, item.HttpHeaders, resumeAt);
             Store.AddRecent(item);
             RefreshRecents();
             RefreshQueueUi();

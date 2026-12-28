@@ -153,7 +153,7 @@ namespace Ultra.Core
                     m.Option("watch-later", "no");
                     m.Option("save-position-on-quit", "no");
                     m.Option("ytdl", "no");
-                    m.Option("reset-on-next-file", "speed,panscan,keepaspect,video-aspect-override,video-rotate,audio-delay,sub-delay");
+                    m.Option("reset-on-next-file", "speed,panscan,keepaspect,video-aspect-override,video-rotate,audio-delay,sub-delay,pause");
                 });
 
                 Mpv.PropertyChanged += OnProperty;
@@ -448,6 +448,8 @@ namespace Ultra.Core
             Ended = false;
             Idle = false;
             Paused = false;
+            // A file that ended (keep-open) leaves mpv's pause flag set; a newly loaded file must play.
+            try { Mpv.SetFlag("pause", false); } catch { }
             Time = startAt > 0.5 ? startAt : 0;
             Duration = 0;
             HasVideo = false;

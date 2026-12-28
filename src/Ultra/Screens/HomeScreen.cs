@@ -73,7 +73,8 @@ namespace Ultra.Screens
         private int _buttonsTop = Ui.P(64);
         private int _buttonsBottom;
 
-        private int RecentsHeight => _recentCount <= 0 ? 0 : Ui.P(28) + Ui.P(24) + _recentCount * Ui.P(40);
+        private int RecentRowH => Ui.P(46);
+        private int RecentsHeight => _recentCount <= 0 ? 0 : Ui.P(28) + Ui.P(24) + _recentCount * RecentRowH;
         private int HeadHeight => Ui.Strofy ? Ui.P(108) : 0;
         private int BlockHeight => HeadHeight + Ui.P(40) + (RecentsHeight > 0 ? Ui.P(22) + RecentsHeight : Ui.P(8));
 
@@ -121,8 +122,8 @@ namespace Ultra.Screens
 
         private RectangleF RecentRemoveRect(int rowIndex)
         {
-            int y = RecentsTop + Ui.P(28) + rowIndex * Ui.P(40);
-            return new RectangleF(ContentX + ContentWidth - Ui.P(36), y + Ui.P(4), Ui.P(30), Ui.P(30));
+            int y = RecentsTop + Ui.P(28) + rowIndex * RecentRowH;
+            return new RectangleF(ContentX + ContentWidth - Ui.P(36), y + Ui.P(8), Ui.P(30), Ui.P(30));
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -176,15 +177,30 @@ namespace Ultra.Screens
                 for (int i = 0; i < _recentCount; i++)
                 {
                     var it = RecentItems[i];
-                    var row = new RectangleF(rx, y, rw, Ui.P(40));
+                    var row = new RectangleF(rx, y, rw, RecentRowH);
                     bool hover = i == _recentHover;
                     if (hover) Ui.FillRound(g, t.SurfaceHi, row, Ui.Pf(8));
                     string glyph = it.IsOnline ? Ico.Link : (it.IsVideo ? Ico.Movie : Ico.MusicNote);
-                    Ico.Draw(g, glyph, hover ? t.Accent : t.Text2, rx + Ui.P(12) + Ui.Pf(10), y + Ui.P(20), Ui.Pf(18));
+                    Ico.Draw(g, glyph, hover ? t.Accent : t.Text2, rx + Ui.P(12) + Ui.Pf(10), y + Ui.P(22), Ui.Pf(18));
                     var ft = Ui.Font(13.5f);
-                        Ui.DrawText(g, it.Title ?? it.Source, ft, t.Text, new RectangleF(rx + Ui.P(44), y + Ui.P(2), Math.Max(10, rw - Ui.P(130)), Ui.P(20)), Ui.SfLeft);
+                        Ui.DrawText(g, it.Title ?? it.Source, ft, t.Text, new RectangleF(rx + Ui.P(44), y + Ui.P(4), Math.Max(10, rw - Ui.P(130)), Ui.P(20)), Ui.SfLeft);
                     var fs = Ui.Font(11.5f);
-                        Ui.DrawText(g, Fmt.Ago(it.Timestamp) + "  ·  " + (it.IsOnline ? HostOf(it.Source) : it.Source), fs, t.Text3, new RectangleF(rx + Ui.P(44), y + Ui.P(20), Math.Max(10, rw - Ui.P(80)), Ui.P(16)), Ui.SfLeft);
+                        Ui.DrawText(g, Fmt.Ago(it.Timestamp) + "  ·  " + (it.IsOnline ? HostOf(it.Source) : it.Source), fs, t.Text3, new RectangleF(rx + Ui.P(44), y + Ui.P(22), Math.Max(10, rw - Ui.P(80)), Ui.P(16)), Ui.SfLeft);
+                    // Watched progress bar: track across the row, filled part = watched share.
+                    double wpos = Store.GetPosition(it.Source);
+                    double wdur = Store.GetDuration(it.Source);
+                    if (wpos > 0 && wdur > 0)
+                    {
+                        float frac = (float)Math.Max(0.0, Math.Min(1.0, wpos / wdur));
+                        float bx = rx + Ui.Pf(44), bw = Math.Max(Ui.Pf(24), rw - Ui.Pf(44) - Ui.Pf(16));
+                        float bh = Ui.Pf(3f), by = y + Ui.Pf(39f);
+                        Ui.FillRound(g, Ui.WithAlpha(t.Text3, t.Dark ? 95 : 70), new RectangleF(bx, by, bw, bh), bh / 2f);
+                        if (frac > 0.003f)
+                        {
+                            Color fc = hover ? t.Accent : Ui.WithAlpha(t.Accent, 220);
+                            Ui.FillRound(g, fc, new RectangleF(bx, by, Math.Max(bh, bw * frac), bh), bh / 2f);
+                        }
+                    }
                     if (hover)
                     {
                         // Remove button is painted in place (no child windows toggled on hover → no flicker/lag).
@@ -193,10 +209,10 @@ namespace Ultra.Screens
                         if (rh) Ui.FillRound(g, Ui.WithAlpha(t.Text, t.Dark ? 26 : 18), rr, Ui.Pf(8));
                         Ico.Draw(g, Ico.Close, rh ? t.Error : t.Text2, rr.X + rr.Width / 2f, rr.Y + rr.Height / 2f, Ui.Pf(16));
                     }
-                    y += Ui.P(40);
+                    y += RecentRowH;
                 }
                 g.Clip = clip;
-                _recentsArea = new RectangleF(cx, RecentsTop + Ui.P(28), cw, _recentCount * Ui.P(40));
+                _recentsArea = new RectangleF(cx, RecentsTop + Ui.P(28), cw, _recentCount * RecentRowH);
             }
         }
 
@@ -210,8 +226,8 @@ namespace Ultra.Screens
             int y = RecentsTop + Ui.P(28);
             if (p.X < ContentX || p.X > ContentX + ContentWidth) return -1;
             if (p.Y < y) return -1;
-            int i = (p.Y - y) / Ui.P(40);
-            return i >= 0 && i < _recentCount ? i : -1;
+            int i = (p.Y - y) / RecentRowH;
+            return i >= 0 && i < _recentCount && p.Y < y + _recentCount * RecentRowH ? i : -1;
         }
 
         private void SetRecentHover(int h)
@@ -226,8 +242,8 @@ namespace Ultra.Screens
         private void InvalidateRecentRow(int i)
         {
             if (i < 0 || i >= _recentCount) return;
-            int y = RecentsTop + Ui.P(28) + i * Ui.P(40);
-            Invalidate(new Rectangle(0, y - Ui.P(4), Width, Ui.P(48)));
+            int y = RecentsTop + Ui.P(28) + i * RecentRowH;
+            Invalidate(new Rectangle(0, y - Ui.P(4), Width, RecentRowH + Ui.P(8)));
         }
 
         protected override void OnMouseMove(MouseEventArgs e)

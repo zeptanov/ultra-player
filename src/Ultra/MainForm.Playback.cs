@@ -22,7 +22,6 @@ namespace Ultra.Controls
         private int _repeatMode;          // 0 off, 1 all, 2 one
         private bool _shuffle;
         private Random _rng = new Random();
-        private readonly HashSet<string> _resumePrompted = new HashSet<string>();
         private bool _pendingAudioHint;
         private int _loadSeq;
         private DateTime _shownAt;
@@ -540,11 +539,15 @@ namespace Ultra.Controls
                 return;
             }
             _audioMeta = null;
+            _pendingStartToast = false; _pendingStartSec = 0;
             double resumeAt = 0;
-            if (S.RememberPosition && !_resumePrompted.Contains(item.Source))
+            if (S.RememberPosition)
             {
                 double saved = Store.GetPosition(item.Source);
-                if (saved > 15) { resumeAt = saved; _pendingStartToast = true; _pendingStartSec = saved; _resumePrompted.Add(item.Source); }
+                double dur = Store.GetDuration(item.Source);
+                // A completed file (position kept at the duration for the history bar) opens from the start.
+                bool completed = dur > 0 && saved >= dur - 3;
+                if (saved > 3 && !completed) { resumeAt = saved; _pendingStartToast = true; _pendingStartSec = saved; }
             }
             _pendingAudioHint = item.Kind == MediaKind.Audio;
             _pendingIsStream = false;
@@ -809,7 +812,13 @@ namespace Ultra.Controls
 
         private void OnEof()
         {
-            if (_current != null && !_current.IsOnline) Store.RemovePosition(_current.Source);
+            if (_current != null)
+            {
+                double d = Player != null ? Player.Duration : 0;
+                if (d > 10) Store.MarkCompleted(_current.Source, d);
+                else Store.RemovePosition(_current.Source);
+                try { Store.SavePositions(); } catch { }
+            }
             if (_repeatMode == 2) { PlayQueueIndex(_queueIndex, false); return; }
             if (S.AutoPlayNext)
             {
@@ -888,22 +897,26 @@ namespace Ultra.Controls
         {
             try
             {
-                if (!S.RememberPosition || _current == null || _current.IsOnline || Player == null || Player.Idle) return;
+                if (!S.RememberPosition || _current == null || Player == null || Player.Idle) return;
                 double t = Player.Time, d = Player.Duration;
                 if (d <= 10) return;
-                if (t > 3 && t < d - 3) Store.SetPosition(_current.Source, t);
-                else if (t >= d - 3) Store.RemovePosition(_current.Source);
+                if (t > 3 && t < d - 3)
+                {
+                    Store.SetDuration(_current.Source, d);
+                    Store.SetPosition(_current.Source, t);
+                }
+                else if (t >= d - 3) Store.MarkCompleted(_current.Source, d);
+                Store.SavePositions();
             }
             catch { }
         }
 
         private void PositionTick()
         {
-            if (S.RememberPosition && (DateTime.Now - _lastPosSave).TotalSeconds > 8 && _current != null && !_current.IsOnline && Player != null && !Player.Paused && !Player.Idle)
+            if (S.RememberPosition && (DateTime.Now - _lastPosSave).TotalSeconds > 8 && _current != null && Player != null && !Player.Paused && !Player.Idle)
             {
                 _lastPosSave = DateTime.Now;
                 SaveCurrentPosition(false);
-                Store.SavePositions();
             }
         }
 

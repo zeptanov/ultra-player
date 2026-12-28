@@ -507,6 +507,7 @@ namespace Ultra.Controls
             {
                 var bar = _audioMode ? _audioBar : _videoBar;
                 if (bar.Visible) bar.SetTime(p.Time, p.Duration);
+                PositionTick();
                 int subsState = (SubtitlesOn ? 1 : 0) + (Player.SubTrackCount > 0 ? 2 : 0);
                 bool changed = _lastPaused != p.Paused || _lastEnded != p.Ended || _lastMuted != p.Muted
                                || Math.Abs(_lastSpeed - p.Speed) > 0.001 || Math.Abs(_lastVol - p.Volume) > 0.05 || _lastSubsState != subsState;

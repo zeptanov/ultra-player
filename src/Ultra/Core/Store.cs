@@ -23,9 +23,11 @@ namespace Ultra.Core
         private static readonly object Sync = new object();
         public static List<RecentEntry> Recent { get; private set; } = new List<RecentEntry>();
         public static Dictionary<string, double> Positions { get; private set; } = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        public static Dictionary<string, double> Durations { get; private set; } = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
         private static string RecentPath => Path.Combine(Settings.Current.DataDir, "recent.json");
         private static string PositionsPath => Path.Combine(Settings.Current.DataDir, "positions.json");
+        private static string DurationsPath => Path.Combine(Settings.Current.DataDir, "durations.json");
 
         public static void Load()
         {
@@ -38,6 +40,8 @@ namespace Ultra.Core
                         Recent = ser.Deserialize<List<RecentEntry>>(File.ReadAllText(RecentPath, Encoding.UTF8)) ?? new List<RecentEntry>();
                     if (File.Exists(PositionsPath))
                         Positions = new Dictionary<string, double>(ser.Deserialize<Dictionary<string, double>>(File.ReadAllText(PositionsPath, Encoding.UTF8)) ?? new Dictionary<string, double>(), StringComparer.OrdinalIgnoreCase);
+                    if (File.Exists(DurationsPath))
+                        Durations = new Dictionary<string, double>(ser.Deserialize<Dictionary<string, double>>(File.ReadAllText(DurationsPath, Encoding.UTF8)) ?? new Dictionary<string, double>(), StringComparer.OrdinalIgnoreCase);
                 }
                 catch { }
             }
@@ -64,6 +68,7 @@ namespace Ultra.Core
                 {
                     var ser = new JavaScriptSerializer();
                     Settings.AtomicWrite(PositionsPath, ser.Serialize(Positions));
+                    Settings.AtomicWrite(DurationsPath, ser.Serialize(Durations));
                 }
                 catch { }
             }
@@ -118,6 +123,35 @@ namespace Ultra.Core
             lock (Sync) return Positions.TryGetValue(key, out var v) ? v : 0;
         }
 
+        public static void SetDuration(string key, double seconds)
+        {
+            if (string.IsNullOrEmpty(key) || seconds <= 0) return;
+            lock (Sync) Durations[key] = Math.Round(seconds, 2);
+        }
+
+        public static double GetDuration(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return 0;
+            lock (Sync) return Durations.TryGetValue(key, out var v) ? v : 0;
+        }
+
+        /// <summary>Playback reached the end: the history bar shows 100% watched, but the file
+        /// is not resumed — the next open starts from the beginning.</summary>
+        public static void MarkCompleted(string key, double duration)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            lock (Sync)
+            {
+                if (duration > 0)
+                {
+                    double d = Math.Round(duration, 2);
+                    Durations[key] = d;
+                    Positions[key] = d;
+                }
+                else Positions.Remove(key);
+            }
+        }
+
         public static void RemovePosition(string key)
         {
             lock (Sync) Positions.Remove(key);
@@ -129,6 +163,8 @@ namespace Ultra.Core
             {
                 var drop = Positions.Keys.Where(k => !k.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !File.Exists(k)).ToList();
                 foreach (var k in drop) Positions.Remove(k);
+                var dropDur = Durations.Keys.Where(k => !k.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !File.Exists(k)).ToList();
+                foreach (var k in dropDur) Durations.Remove(k);
             }
         }
     }
