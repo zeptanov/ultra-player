@@ -90,6 +90,8 @@ namespace Ultra.Controls
         public bool IsCompactMode => _compactMode;
         /// <summary>Shows the «На главную» title-bar button while a player screen is open.</summary>
         public bool ShowHomeButton => _current != null && !_showHome;
+        /// <summary>Окно закреплено поверх всех окон (кнопка-булавка в верхней панели).</summary>
+        public bool AlwaysOnTop => TopMost;
         public bool PlaylistVisible => _playlistVisible;
         public bool SettingsVisible => _settingsVisible;
         public bool AnimationsEnabled => !S.LiteMode;
@@ -308,6 +310,16 @@ namespace Ultra.Controls
         public void ToggleMaximize()
         {
             WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+        }
+
+        /// <summary>Закрепить/открепить главное окно поверх всех окон. Простое переключение кнопкой
+        /// с меняющейся иконкой (не переключатель): TopMost окна + перерисовка верхней панели.</summary>
+        public void ToggleAlwaysOnTop()
+        {
+            TopMost = !TopMost;
+            try { _topBar?.Invalidate(); } catch { }
+            if (TopMost) Toast("Окно закреплено поверх всех окон", 1300, true);
+            else Toast("Закрепление снято", 1200, true);
         }
 
         // ================= Layout =================

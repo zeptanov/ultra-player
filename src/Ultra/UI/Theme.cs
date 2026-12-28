@@ -415,6 +415,7 @@ namespace Ultra.UI
         public const string MinimizeIcon = "\uE931", ChevronRight = "\uE5CC", ChevronLeft = "\uE5CB", ExpandMore = "\uE5CF", ExpandLess = "\uE5CE", Add = "\uE145", Remove = "\uE15B";
         public const string Public = "\uE80B", Language = "\uE894", CloudOff = "\uE2C1", WifiOff = "\uE648", HighQuality = "\uE024", TextFields = "\uE262", Memory = "\uE322", Wallpaper = "\uE1BC", ZoomIn = "\uE8FF", ZoomOut = "\uE900";
         public const string PlayCircle = "\uE1C4", ReplayCircle = "\uE9D8";
+        public const string PushPin = "\uF10D";
         public const string SkipPrevious = Prev, SkipNext = Next, PauseCircle = Pause, MoreHoriz = MoreVert, MinimizeGlyph = Minimize;
         private static void Ensure()
         {

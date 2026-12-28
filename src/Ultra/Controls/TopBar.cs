@@ -15,8 +15,8 @@ namespace Ultra.Controls
         private readonly MainForm _main;
         private RectangleF _minR, _maxR, _closeR, _titleR;
         private RectangleF _swLightR, _swDarkR;
-        private RectangleF _homeR;
-        private int _hot = -1; // 1 min, 2 max, 3 close, 4 light theme, 5 dark theme, 6 home
+        private RectangleF _homeR, _pinR;
+        private int _hot = -1; // 1 min, 2 max, 3 close, 4 light theme, 5 dark theme, 6 home, 7 pin (always on top)
 
         private bool HomeVisible => _main != null && _main.ShowHomeButton;
 
@@ -38,9 +38,10 @@ namespace Ultra.Controls
                 float swY = (Height - swH) / 2f;
                 _swLightR = new RectangleF(swX + Ui.Pf(2), swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
                 _swDarkR = new RectangleF(_swLightR.Right, swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
-                // «На главную» button right after the theme capsule.
+                // «На главную» button right after the theme capsule; pin (always on top) right after it.
                 _homeR = new RectangleF(swX + swW + Ui.Pf(8), swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
-                _titleR = new RectangleF(Ui.Pf(122), 0, Math.Max(0, Width - Ui.Pf(244)), Height);
+                _pinR = new RectangleF(HomeVisible ? _homeR.Right + Ui.Pf(4) : _homeR.X, swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
+                _titleR = new RectangleF(Ui.Pf(156), 0, Math.Max(0, Width - Ui.Pf(312)), Height);
 
                 // Traffic lights, right to left: red (close), yellow (minimize), green (maximize/restore).
                 float hit = Ui.Pf(34), cy = Height / 2f;
@@ -60,7 +61,8 @@ namespace Ultra.Controls
             float brandW = Ui.Pf(24 + 34 + 10);
             float homeX = Ui.Pf(12) + brandW;
             _homeR = new RectangleF(homeX, (Height - Ui.Pf(26)) / 2f, Ui.Pf(30), Ui.Pf(26));
-            float titleX = homeX + Ui.Pf(38);
+            _pinR = new RectangleF(HomeVisible ? _homeR.Right + Ui.Pf(4) : _homeR.X, (Height - Ui.Pf(26)) / 2f, Ui.Pf(30), Ui.Pf(26));
+            float titleX = _pinR.Right + Ui.Pf(8);
             _titleR = new RectangleF(titleX, 0, Math.Max(0, _minR.X - Ui.Pf(16) - titleX), Height);
         }
 
@@ -68,6 +70,7 @@ namespace Ultra.Controls
         {
             var t = Theme.Current;
             if (HomeVisible && _homeR.Contains(p)) return 6;
+            if (_pinR.Contains(p)) return 7;
             if (t != null && t.Strofy)
             {
                 if (_swLightR.Contains(p)) return 4;
@@ -96,7 +99,8 @@ namespace Ultra.Controls
                 else if (h == 4) TipWindow.ShowAt("Светлая тема", RectangleToScreen(Rectangle.Round(_swLightR)), false);
                 else if (h == 5) TipWindow.ShowAt("Тёмная тема", RectangleToScreen(Rectangle.Round(_swDarkR)), false);
                 else if (h == 6) TipWindow.ShowAt("На главную", RectangleToScreen(Rectangle.Round(_homeR)), false);
-                Cursor = (h == 6 || (strofy && h >= 4)) ? Cursors.Hand : Cursors.Default;
+                else if (h == 7) TipWindow.ShowAt(_main.AlwaysOnTop ? "Открепить окно" : "Закрепить поверх всех окон", RectangleToScreen(Rectangle.Round(_pinR)), false);
+                Cursor = (h == 6 || h == 7 || (strofy && h >= 4 && h <= 5)) ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
             base.OnMouseMove(e);
@@ -115,6 +119,7 @@ namespace Ultra.Controls
                 if (h == 4) { _main.SwitchTheme(false); return; }
                 if (h == 5) { _main.SwitchTheme(true); return; }
                 if (h == 6) { TipWindow.HideTip(); _main.GoHome(); return; }
+                if (h == 7) { TipWindow.HideTip(); _main.ToggleAlwaysOnTop(); return; }
                 if (h == 1) { _main.WindowState = FormWindowState.Minimized; return; }
                 if (h == 2) { _main.ToggleMaximize(); return; }
                 if (h == 3) { _main.Close(); return; }
@@ -162,6 +167,7 @@ namespace Ultra.Controls
 
             // «На главную» button
             if (HomeVisible) DrawHomeButton(g, _homeR, t, false);
+            DrawPinButton(g, _pinR, t, false);
 
             // Current title
             string title = _main.WindowTitleText;
@@ -192,8 +198,9 @@ namespace Ultra.Controls
             DrawSwitchItem(g, _swLightR, Ico.LightMode, !dark, t);
             DrawSwitchItem(g, _swDarkR, Ico.DarkMode, dark, t);
 
-            // «На главную» button right after the theme capsule
+            // «На главную» button right after the theme capsule, pin (always on top) right after it
             if (HomeVisible) DrawHomeButton(g, _homeR, t, true);
+            DrawPinButton(g, _pinR, t, true);
 
             // Center caption (does not steal mouse)
             string title = _main.WindowTitleText;
@@ -223,6 +230,23 @@ namespace Ultra.Controls
             if (hot) Ui.FillRound(g, strofy ? t.SurfaceHi : t.ControlBtnHover, r, strofy ? Ui.Pf(8) : r.Height / 2f);
             Color fg = hot ? (strofy ? t.Text : t.TitleBarText) : (strofy ? t.Text2 : t.TitleBarText2);
             Ico.Draw(g, Ico.Home, fg, r.X + r.Width / 2f, r.Y + r.Height / 2f, Ui.Pf(16));
+        }
+
+        /// <summary>Закрепление окна поверх всех окон — кнопка с меняющейся иконкой: наклонённая булавка,
+        /// когда не закреплено, и залитая акцентом прямая булавка, когда закреплено.</summary>
+        private void DrawPinButton(Graphics g, RectangleF r, Theme t, bool strofy)
+        {
+            bool pinned = _main != null && _main.AlwaysOnTop;
+            bool hot = _hot == 7;
+            float rad = strofy ? Ui.Pf(8) : r.Height / 2f;
+            if (pinned) Ui.FillRound(g, hot ? t.AccentHover : t.Accent, r, rad);
+            else if (hot) Ui.FillRound(g, strofy ? t.SurfaceHi : t.ControlBtnHover, r, rad);
+            Color fg = pinned ? t.OnAccent : (hot ? (strofy ? t.Text : t.TitleBarText) : (strofy ? t.Text2 : t.TitleBarText2));
+            var st = g.Save();
+            g.TranslateTransform(r.X + r.Width / 2f, r.Y + r.Height / 2f);
+            if (!pinned) g.RotateTransform(45f);
+            Ico.Draw(g, Ico.PushPin, fg, 0f, 0f, Ui.Pf(16));
+            g.Restore(st);
         }
 
         private void DrawTraffic(Graphics g, RectangleF hit, int id, Color tone, Color edgeTone, Color glyphTone, string glyph)
