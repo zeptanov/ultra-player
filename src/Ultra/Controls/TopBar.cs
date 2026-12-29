@@ -43,12 +43,13 @@ namespace Ultra.Controls
                 _pinR = new RectangleF(HomeVisible ? _homeR.Right + Ui.Pf(4) : _homeR.X, swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
                 _titleR = new RectangleF(Ui.Pf(156), 0, Math.Max(0, Width - Ui.Pf(312)), Height);
 
-                // Traffic lights, right to left: red (close), yellow (minimize), green (maximize/restore).
+                // Traffic lights, right to left: red (close), green (maximize/restore), yellow (minimize).
+                // Green sits next to red, yellow is the leftmost button.
                 float hit = Ui.Pf(34), cy = Height / 2f;
                 float right = Width - Ui.Pf(12);
                 _closeR = new RectangleF(right - hit, cy - hit / 2f, hit, hit);
-                _minR = new RectangleF(_closeR.X - hit - Ui.Pf(2), cy - hit / 2f, hit, hit);
-                _maxR = new RectangleF(_minR.X - hit - Ui.Pf(2), cy - hit / 2f, hit, hit);
+                _maxR = new RectangleF(_closeR.X - hit - Ui.Pf(2), cy - hit / 2f, hit, hit);
+                _minR = new RectangleF(_maxR.X - hit - Ui.Pf(2), cy - hit / 2f, hit, hit);
                 return;
             }
             _swLightR = _swDarkR = RectangleF.Empty;
