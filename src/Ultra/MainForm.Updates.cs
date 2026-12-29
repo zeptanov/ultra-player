@@ -78,7 +78,7 @@ namespace Ultra.Controls
                         _updateError = "";
                         bool newer = Updates.IsNewer(info.Tag, cur);
                         _updateInfo = newer ? info : null;
-                        if (newer && !userInitiated) Toast("Доступно обновление Ultra " + info.Version + " — Настройки → Обновления");
+                        if (newer && !userInitiated) Toast("Доступно обновление Ultra " + info.Version + " — Настройки → Обновления Ultra");
                         else if (userInitiated)
                         {
                             if (newer) Toast("Доступно обновление Ultra " + info.Version);

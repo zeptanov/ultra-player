@@ -514,7 +514,7 @@ namespace Ultra.Controls
         {
             if (_current == null || !_current.IsOnline || string.IsNullOrEmpty(_current.Url)) return;
             if (_downloadCts != null) { try { _downloadCts.Cancel(); } catch { } _downloadCts = null; Toast("Загрузка отменена"); return; }
-            if (!Yt.IsAvailable) { Toast("Компонент yt-dlp не установлен"); ToggleSettings(true); return; }
+            if (!Yt.IsAvailable) { Toast("Компонент yt-dlp не установлен"); ToggleSettings(true, SettingsPanel.TabOnline); return; }
             string dir = string.IsNullOrEmpty(S.SaveDir) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Ultra") : S.SaveDir;
             try { Directory.CreateDirectory(dir); } catch { }
             var cts = new CancellationTokenSource();

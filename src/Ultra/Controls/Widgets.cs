@@ -892,11 +892,21 @@ namespace Ultra.Controls
 
         private sealed class ContentPanel : Panel
         {
+            public Action<Graphics> PaintBackgroundCallback;
             public ContentPanel()
             {
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                PaintBackgroundCallback?.Invoke(e.Graphics);
+            }
         }
+
+        /// <summary>Optional decorative painter invoked after the content panel clears its background
+        /// (group cards, dividers). Children still paint on top of it.</summary>
+        public Action<Graphics> PaintContentBackground;
 
         /// <summary>Container for the panel's controls. Add controls here, not to the ScrollPanel itself.</summary>
         public readonly Panel Content;
@@ -911,14 +921,26 @@ namespace Ultra.Controls
         public int ViewportWidth => Math.Max(0, ClientSize.Width - Gutter);
         public int ScrollOffset => _scroll;
         public int MaxScroll => Math.Max(0, _contentHeight - ClientSize.Height);
+        /// <summary>Fill used for the scrolling content area (null → same as the viewport BackColor).</summary>
+        public Color? ContentBackColor;
 
         public ScrollPanel()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Theme.Current != null ? Theme.Current.Surface : SystemColors.Control;
             TabStop = false;
-            Content = new ContentPanel { Location = new Point(0, 0), BackColor = BackColor };
+            var content = new ContentPanel { Location = new Point(0, 0), BackColor = BackColor };
+            content.PaintBackgroundCallback = g => PaintContentBackground?.Invoke(g);
+            Content = content;
             Controls.Add(Content);
+        }
+
+        /// <summary>Sets the fill of the scrolling content area independently of the viewport.</summary>
+        public void SetContentBackColor(Color c)
+        {
+            ContentBackColor = c;
+            if (Content != null && Content.BackColor != c) Content.BackColor = c;
+            Invalidate();
         }
 
         protected override CreateParams CreateParams
@@ -939,7 +961,8 @@ namespace Ultra.Controls
         protected override void OnBackColorChanged(EventArgs e)
         {
             base.OnBackColorChanged(e);
-            if (Content != null && Content.BackColor != BackColor) Content.BackColor = BackColor;
+            var c = ContentBackColor ?? BackColor;
+            if (Content != null && Content.BackColor != c) Content.BackColor = c;
             Invalidate();
         }
 

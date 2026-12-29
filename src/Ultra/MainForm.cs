@@ -239,7 +239,7 @@ namespace Ultra.Controls
             _video.BackColor = t.VideoBg;
             _videoBar.ApplyStyle(); _audioBar.ApplyStyle();
             _queuePanel.ApplyStyle();
-            _settingsPanel.BackColor = t.Strofy ? t.Bg : t.Surface;
+            _settingsPanel.BackColor = t.Bg;
             if (_settingsPanel.Visible) _settingsPanel.Rebuild();
             _topBar.Invalidate();
             _compact?.Invalidate();
@@ -348,22 +348,16 @@ namespace Ultra.Controls
                 return;
             }
 
-            int settingsW = 0, queueW = 0;
-            if (_settingsVisible) settingsW = Math.Min(Ui.P(400), Math.Max(Ui.P(300), W * 38 / 100));
+            int queueW = 0;
             if (_playlistVisible) queueW = Math.Min(Ui.P(340), Math.Max(Ui.P(270), W * 30 / 100));
-            if (settingsW + queueW > 0 && settingsW + queueW > W - Ui.P(280))
-            {
-                int avail = Math.Max(0, W - settingsW - Ui.P(280));
-                queueW = Math.Min(queueW, avail);
-                if (queueW < Ui.P(220)) queueW = 0;
-            }
-            int contentW = Math.Max(Ui.P(120), W - settingsW - queueW);
+            int contentW = Math.Max(Ui.P(120), W - queueW);
             var content = new Rectangle(0, topH, contentW, Math.Max(Ui.P(100), H - topH));
 
-            bool settingsVis = _settingsVisible && settingsW > 0;
-            bool queueVis = _playlistVisible && queueW > 0;
+            // Settings open as a full-window overlay above every other control, not as a side drawer.
+            bool settingsVis = _settingsVisible;
+            bool queueVis = _playlistVisible && queueW > 0 && !settingsVis;
             _settingsPanel.Visible = settingsVis;
-            if (settingsVis) _settingsPanel.SetBounds(W - settingsW, topH, settingsW, H - topH);
+            if (settingsVis) _settingsPanel.SetBounds(0, 0, W, H);
             _queuePanel.Visible = queueVis;
             if (queueVis) _queuePanel.SetBounds(contentW, topH, queueW, H - topH);
 
@@ -371,7 +365,7 @@ namespace Ultra.Controls
             bool audioStage = !showStatus && AudioStageVisible;
             bool videoStage = !showStatus && VideoStageVisible;
             bool homeStage = !showStatus && HomeStageVisible;
-            Perf.Mark($"layout W={W} H={H} content={content.Width}x{content.Height} set={settingsW} q={queueW} topH={topH} topBar={_topBar.Height} scale={Ui.Scale:0.###} videoStage={videoStage} visible={_video.Visible} vBounds={_video.Bounds}");
+            Perf.Mark($"layout W={W} H={H} content={content.Width}x{content.Height} settings={settingsVis} q={queueW} topH={topH} topBar={_topBar.Height} scale={Ui.Scale:0.###} videoStage={videoStage} visible={_video.Visible} vBounds={_video.Bounds}");
 
             _status.Visible = showStatus;
             if (showStatus) { _status.Bounds = content; _status.BringToFront(); }

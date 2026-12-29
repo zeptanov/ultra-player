@@ -33,15 +33,24 @@ namespace Ultra.Controls
             RefreshQueueUi();
         }
 
-        public void ToggleSettings(bool? force = null)
+        public void ToggleSettings(bool? force = null, int tab = -1)
         {
             bool want = force ?? !_settingsVisible;
-            if (want == _settingsVisible) return;
-            _settingsVisible = want;
-            if (want) _playlistVisible = false;
-            // Lay out first so the drawer has its final width when the content is built.
+            if (want)
+            {
+                if (_settingsVisible && tab < 0) return;
+                _settingsVisible = true;
+                _playlistVisible = false;
+                if (tab >= 0) _settingsPanel.SetTab(tab);
+                // Lay out first so the overlay has its final size when the content is built.
+                LayoutChildren();
+                _settingsPanel.Rebuild();
+                RefreshQueueUi();
+                return;
+            }
+            if (!_settingsVisible) return;
+            _settingsVisible = false;
             LayoutChildren();
-            if (want) _settingsPanel.Rebuild();
             RefreshQueueUi();
         }
 
@@ -671,8 +680,8 @@ namespace Ultra.Controls
             if (key == Keys.Escape)
             {
                 if (_statusVisible) { ActDismissError(); return true; }
-                if (_fullscreen) { SetFullscreen(false); return true; }
                 if (_settingsVisible) { ToggleSettings(false); return true; }
+                if (_fullscreen) { SetFullscreen(false); return true; }
                 if (_playlistVisible) { TogglePlaylist(false); return true; }
                 return true;
             }

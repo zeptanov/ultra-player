@@ -1,8 +1,6 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.IO;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using Ultra.Core;
 using Ultra.Screens;
@@ -10,14 +8,31 @@ using Ultra.UI;
 
 namespace Ultra.Controls
 {
-    /// <summary>Settings drawer: appearance, playback, subtitles, online components and local data.</summary>
+    /// <summary>Full-window settings overlay: a vertical tab rail on the left (appearance, playback,
+    /// online video, window &amp; Explorer, updates, data) and grouped settings cards on the right.
+    /// The panel covers the whole client area above every other control, not a separate window.</summary>
     internal sealed class SettingsPanel : Control
     {
+        public const int TabAppearance = 0, TabPlayback = 1, TabOnline = 2, TabWindow = 3, TabUpdates = 4, TabData = 5;
+        private const int TabCount = 6;
+        private static readonly string[] TabTitles = { "Оформление", "Воспроизведение", "Онлайн-видео", "Окно и Проводник", "Обновления Ultra", "Данные" };
+        private static readonly string[] TabGlyphs = { Ico.Palette, Ico.PlayCircle, Ico.Public, Ico.PictureInPicture, Ico.SystemUpdate, Ico.Save };
+
         private readonly MainForm _main;
+        private readonly SettingsTabRail _tabs;
         private readonly ScrollPanel _scroll;
         private readonly IconButton _close;
         private readonly Timer _armTimer;
-        private int _armHistoryUntil, _armResetUntil;
+        private readonly Timer _resizeTimer;
+        private int _tab;
+        private readonly int[] _tabScroll = new int[TabCount];
+        private int _nextScroll = -1;
+        private int _builtWidth = -1;
+        private int _blockX, _blockW, _headerH;
+
+        // armed confirmation buttons (clear history / reset settings)
+        private sealed class ArmedButton { public ButtonEx Btn; public int Until; public string Idle, Armed; }
+        private readonly ArmedButton _armHistory, _armReset;
 
         // yt-dlp UI state
         private bool _ytBusy;
@@ -27,45 +42,101 @@ namespace Ultra.Controls
         private Label _lblYtVer, _lblYtStatus, _lblFfStatus;
         private ButtonEx _btnYtCheck, _btnYtUpdate, _btnYtRollback, _btnFfInstall;
         private LinkEx _lnkYtDetails;
-        private ButtonEx _btnClearHistory, _btnReset;
+        private string _ytVersion;
+        private bool _ytProbeStarted;
+        private int _ytProbeSeq;
+        private bool _ytDetailsOpen;
+
+        // default-app association UI
         private ButtonEx _btnAssoc;
         private Label _lblAssocStatus;
-        private Label _lblYtDetails;
-        private bool _ytDetailsOpen;
 
         // in-app update UI state
         private Label _lblUpdStatus;
         private ButtonEx _btnUpdCheck, _btnUpdInstall;
         private LinkEx _lnkUpdNotes;
 
+        // data tab UI
+        private ButtonEx _btnClearHistory, _btnReset;
+
         public SettingsPanel(MainForm main)
         {
             _main = main;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Current.Surface;
+            BackColor = Theme.Current != null ? Theme.Current.Bg : Color.FromArgb(0x11, 0x12, 0x15);
             TabStop = false;
-            _scroll = new ScrollPanel { Location = new Point(0, Ui.P(52)) };
+            _headerH = Ui.P(74);
+
+            _tabs = new SettingsTabRail { Titles = TabTitles, Glyphs = TabGlyphs };
+            _tabs.SelectedChanged += i => OnRailSelected(i);
+            Controls.Add(_tabs);
+
+            _scroll = new ScrollPanel();
             Controls.Add(_scroll);
-            _close = new IconButton { Glyph = Ico.Close, GlyphSize = 20f, Tooltip = "Закрыть настройки", TabStop = true };
+
+            _close = new IconButton { Glyph = Ico.Close, GlyphSize = 20f, Tooltip = "Закрыть настройки (Esc)", TabStop = true, ShowThemeAccent = true };
             _close.Click += (s, e) => _main.ToggleSettings(false);
             Controls.Add(_close);
+
+            _armHistory = new ArmedButton { Idle = "Очистить историю", Armed = "Нажмите ещё раз, чтобы очистить" };
+            _armReset = new ArmedButton { Idle = "Сбросить настройки", Armed = "Нажмите ещё раз, чтобы сбросить" };
+
             _armTimer = new Timer { Interval = 500 };
-            _armTimer.Tick += (s, e) => { UpdateArmedButtons(); };
+            _armTimer.Tick += (s, e) => UpdateArmedButtons();
             _resizeTimer = new Timer { Interval = 80 };
             _resizeTimer.Tick += (s, e) => { _resizeTimer.Stop(); if (Visible && Width > 0 && Width != _builtWidth) Rebuild(); };
         }
 
-        private readonly Timer _resizeTimer;
-        private int _builtWidth = -1;
+        /// <summary>Current tab index (see Tab* constants).</summary>
+        public int CurrentTab => _tab;
+
+        /// <summary>Selects a tab without rebuilding (callers that open the panel follow with Rebuild()).</summary>
+        public void SetTab(int idx)
+        {
+            if (idx < 0 || idx >= TabCount) return;
+            _tab = idx;
+            _tabs.SetSelected(idx);
+            _nextScroll = 0;
+        }
+
+        private void OnRailSelected(int idx)
+        {
+            if (idx == _tab || idx < 0 || idx >= TabCount) return;
+            _tabScroll[_tab] = _scroll.ScrollOffset;
+            _tab = idx;
+            Rebuild(_tabScroll[idx]);
+        }
 
         public void HandleWheelDelta(int delta) { if (Visible) _scroll.HandleWheelDelta(delta); }
+
+        private void LayoutChrome()
+        {
+            int W = Width, H = Height;
+            if (W <= 0 || H <= 0) return;
+            _headerH = Ui.P(74);
+            int outerPad = Ui.P(24);
+            int railW = Ui.P(W < Ui.P(920) ? 198 : 226);
+            int gap = Ui.P(24);
+            int contentMax = Ui.P(760);
+            int availW = Math.Max(0, W - 2 * outerPad);
+            int blockW = Math.Min(availW, railW + gap + contentMax);
+            int blockX = outerPad + Math.Max(0, (availW - blockW) / 2);
+            int railTop = _headerH;
+            int railH = Math.Max(Ui.P(120), H - railTop - Ui.P(40));
+            _tabs.SetBounds(blockX, railTop, railW, railH);
+            int contentX = blockX + railW + gap;
+            int contentW = Math.Max(Ui.P(200), blockX + blockW - contentX);
+            _scroll.Bounds = new Rectangle(contentX, _headerH - Ui.P(2), contentW, Math.Max(Ui.P(80), H - _headerH + Ui.P(2) - Ui.P(14)));
+            int cs = Ui.P(34);
+            _close.Bounds = new Rectangle(blockX + Math.Max(0, blockW - cs), (_headerH - cs) / 2, cs, cs);
+            _blockX = blockX; _blockW = blockW;
+        }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            _scroll.Bounds = new Rectangle(0, Ui.P(52), Width, Math.Max(0, Height - Ui.P(52)));
-            _close.Bounds = new Rectangle(Width - Ui.P(46), Ui.P(10), Ui.P(32), Ui.P(32));
-            // Content is built for a concrete width: re-flow it when the drawer changes width.
+            LayoutChrome();
+            // Content is built for a concrete width: re-flow it when the overlay changes width.
             if (Visible && Width > 0 && _builtWidth > 0 && Width != _builtWidth)
             {
                 _resizeTimer.Stop(); _resizeTimer.Start();
@@ -78,10 +149,40 @@ namespace Ultra.Controls
             base.WndProc(ref m);
         }
 
-        private string _ytVersion;
-        private bool _ytProbeStarted;
-        private int _ytProbeSeq;
+        // ================= Armed confirmation buttons =================
+        private void UpdateArmedButtons()
+        {
+            int now = Environment.TickCount;
+            bool any = false;
+            foreach (var a in new[] { _armHistory, _armReset })
+            {
+                if (a == null) continue;
+                bool armed = a.Until != 0 && unchecked(now - a.Until) < 0;
+                if (a.Until != 0 && !armed) a.Until = 0;
+                if (a.Btn != null && !a.Btn.IsDisposed) a.Btn.SetText(armed ? a.Armed : a.Idle);
+                if (armed) any = true;
+            }
+            if (!any && _armTimer.Enabled) _armTimer.Stop();
+        }
 
+        private void ArmClick(ArmedButton a, Action onConfirm)
+        {
+            int now = Environment.TickCount;
+            if (a.Until != 0 && unchecked(now - a.Until) < 0)
+            {
+                a.Until = 0;
+                onConfirm?.Invoke();
+                UpdateArmedButtons();
+            }
+            else
+            {
+                a.Until = now + 3000;
+                UpdateArmedButtons();
+                _armTimer.Start();
+            }
+        }
+
+        // ================= yt-dlp probing =================
         private void ProbeVersionAsync()
         {
             int seq = ++_ytProbeSeq;
@@ -89,7 +190,7 @@ namespace Ultra.Controls
             if (!_main.Yt.IsAvailable) { _ytVersion = null; _main.PostToUi(() => { if (seq == _ytProbeSeq && _lblYtVer != null && !_lblYtVer.IsDisposed) _lblYtVer.Text = YtVersionText(); }); return; }
             var yt = _main.Yt;
             _main.PostToUi(() => { if (seq == _ytProbeSeq && _lblYtVer != null && !_lblYtVer.IsDisposed) _lblYtVer.Text = YtVersionText(); });
-            Task.Run(() =>
+            System.Threading.Tasks.Task.Run(() =>
             {
                 string v = null;
                 try { v = yt.GetVersion(); } catch { }
@@ -97,30 +198,21 @@ namespace Ultra.Controls
             });
         }
 
-        private void UpdateArmedButtons()
-        {
-            int now = Environment.TickCount;
-            bool ch = _armHistoryUntil != 0 && unchecked(now - _armHistoryUntil) < 0;
-            bool rs = _armResetUntil != 0 && unchecked(now - _armResetUntil) < 0;
-            if (_armHistoryUntil != 0 && !ch) _armHistoryUntil = 0;
-            if (_armResetUntil != 0 && !rs) _armResetUntil = 0;
-            if (_btnClearHistory != null && !_btnClearHistory.IsDisposed) _btnClearHistory.SetText(ch ? "Нажмите ещё раз, чтобы очистить" : "Очистить историю");
-            if (_btnReset != null && !_btnReset.IsDisposed) _btnReset.SetText(rs ? "Нажмите ещё раз, чтобы сбросить" : "Сбросить настройки");
-            // Only tick while an armed confirmation is pending — no idle 2 Hz timer.
-            if (!ch && !rs)
-            {
-                if (_armTimer.Enabled) _armTimer.Stop();
-            }
-        }
-
-        public void Rebuild()
+        // ================= Rebuild current tab =================
+        public void Rebuild(int scrollTo = -1)
         {
             var s = Settings.Current;
             var t = Theme.Current;
-            Color pageBg = t.Strofy ? t.Bg : t.Surface;
+            LayoutChrome();
+            Color pageBg = t.Bg, cardBg = t.Surface;
             BackColor = pageBg;
-            _close.ForeColorOverride = t.Text; _close.ShowThemeAccent = true;
-            int keepScroll = _scroll.ScrollOffset;
+            _tabs.BackColor = pageBg;
+            _close.ForeColorOverride = t.Text;
+            _close.ShowThemeAccent = true;
+
+            int keepScroll = scrollTo >= 0 ? scrollTo : (_nextScroll >= 0 ? _nextScroll : _scroll.ScrollOffset);
+            _nextScroll = -1;
+
             var cont = _scroll.Content;
             cont.SuspendLayout();
             // Old controls must be disposed: clearing alone leaves their native windows alive and
@@ -130,327 +222,338 @@ namespace Ultra.Controls
             cont.Controls.Clear();
             foreach (var c in old) { try { c.Dispose(); } catch { } }
             _scroll.BackColor = pageBg;
-            int W = Math.Max(240, _scroll.ViewportWidth > 0 ? _scroll.ViewportWidth : Width - _scroll.Gutter);
+            _scroll.SetContentBackColor(pageBg);
+            int W = Math.Max(260, _scroll.ViewportWidth > 0 ? _scroll.ViewportWidth : Width - _scroll.Gutter);
             _builtWidth = Width;
-            int pad = Ui.P(20);
-            int cw = W - 2 * pad;
-            int y = Ui.P(10);
 
-            Label Lbl(string text, float size, bool bold, Color color, int x, int yy, int w, int h, ContentAlignment align = ContentAlignment.MiddleLeft)
+            var b = new Builder(_main, cont, t, pageBg, cardBg, W);
+            switch (_tab)
             {
-                var l = new Label
-                {
-                    Text = text, Font = Ui.Font(size, bold ? FontStyle.Bold : FontStyle.Regular), ForeColor = color,
-                    BackColor = pageBg, AutoSize = false, Location = new Point(x, yy), Size = new Size(w, h),
-                    TextAlign = align, UseMnemonic = false
-                };
-                cont.Controls.Add(l);
-                return l;
+                case TabAppearance: BuildAppearance(s, t, b); break;
+                case TabPlayback: BuildPlayback(s, t, b); break;
+                case TabOnline: BuildOnline(s, t, b); break;
+                case TabWindow: BuildWindow(s, t, b); break;
+                case TabUpdates: BuildUpdates(s, t, b); break;
+                default: BuildData(s, t, b); break;
             }
+            b.Finish();
 
-            void Section(string title)
+            var cards = b.Cards.ToArray();
+            var dividers = b.Dividers.ToArray();
+            _scroll.PaintContentBackground = g =>
             {
-                y += Ui.P(t.Strofy ? 16 : 14);
-                if (t.Strofy)
+                Ui.HighQuality(g);
+                float rad = Ui.Pf(12);
+                for (int i = 0; i < cards.Length; i++)
                 {
-                    // «Строфы»: small uppercase monospace caption with tracking, like "НАСТРОЙКИ" in HolychordsParser.
-                    var l = new Label
-                    {
-                        Text = title.ToUpperInvariant(), Font = Ui.Mono(10.5f, FontStyle.Bold), ForeColor = t.Text3,
-                        BackColor = pageBg, AutoSize = false, Location = new Point(pad, y), Size = new Size(cw, Ui.P(22)),
-                        TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false
-                    };
-                    cont.Controls.Add(l);
-                    y += Ui.P(24);
+                    var r = cards[i];
+                    Ui.FillRound(g, cardBg, r, rad);
+                    Ui.StrokeRound(g, t.Border, new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f), rad, 1f);
                 }
-                else
-                {
-                    Lbl(title, 11.5f, true, t.Text3, pad, y, cw, Ui.P(24));
-                    y += Ui.P(26);
-                }
-            }
-
-            SegmentedControl Seg(string[] items, int selected, Action<int> onChange, int yy, int x, int w)
-            {
-                var sc = new SegmentedControl { Location = new Point(x, yy), Size = new Size(w, Ui.P(34)), Font = Ui.Font(12.5f) };
-                sc.SetItems(items, selected);
-                sc.SelectionChanged += i => { onChange(i); };
-                cont.Controls.Add(sc);
-                return sc;
-            }
-
-            void LabeledSegmented(string title, string sub, string[] items, int selected, Action<int> onChange)
-            {
-                Lbl(title, 13.5f, false, t.Text, pad, y, cw, Ui.P(22));
-                y += Ui.P(22);
-                if (!string.IsNullOrEmpty(sub))
-                {
-                    Lbl(sub, 11.5f, false, t.Text3, pad, y, cw, Ui.P(32));
-                    y += Ui.P(34);
-                }
-                Seg(items, selected, onChange, y, pad, cw);
-                y += Ui.P(44);
-            }
-
-            CheckBoxEx Toggle(string title, string sub, bool value, Action<bool> onChange)
-            {
-                var cb = new CheckBoxEx { Location = new Point(pad, y + (string.IsNullOrEmpty(sub) ? Ui.P(5) : Ui.P(8))), Size = new Size(Ui.P(24), Ui.P(24)), TabStop = true };
-                cb.SetChecked(value);
-                cb.CheckedChanged += v => onChange(v);
-                cont.Controls.Add(cb);
-                int tx = pad + Ui.P(34);
-                Lbl(title, 13.5f, false, t.Text, tx, y, cw - Ui.P(34), string.IsNullOrEmpty(sub) ? Ui.P(34) : Ui.P(24));
-                if (!string.IsNullOrEmpty(sub))
-                {
-                    Lbl(sub, 11.5f, false, t.Text3, tx, y + Ui.P(22), cw - Ui.P(34), Ui.P(34));
-                    y += Ui.P(62);
-                }
-                else y += Ui.P(40);
-                return cb;
-            }
-
-            // ---------------- Оформление ----------------
-            Section("Оформление");
-            LabeledSegmented("Стиль интерфейса", "Ultra — цветной; Монохром — чёрно-белый, Golos Text и JetBrains Mono", new[] { "Ultra", "Монохром" }, s.Style == "strofy" ? 1 : 0, i =>
-            {
-                s.Style = i == 1 ? "strofy" : "ultra";
-                _main.OnSettingsChanged();
-                Rebuild();
-            });
-            LabeledSegmented("Тема", null, new[] { "Тёмная", "Светлая" }, s.Theme == "light" ? 1 : 0, i =>
-            {
-                s.Theme = i == 1 ? "light" : "dark";
-                _main.OnSettingsChanged();
-                Rebuild();
-            });
-
-            // Accent dots (colour style only — «Строфы» is strictly monochrome)
-            if (!t.Strofy)
-            {
-                Lbl("Акцент", 13.5f, false, t.Text, pad, y, Ui.P(100), Ui.P(34));
-                var dots = new AccentDots(s.Accent) { Location = new Point(W - pad - Ui.P(152), y + Ui.P(1)), Size = new Size(Ui.P(152), Ui.P(32)) };
-                dots.Changed += name => { s.Accent = name; _main.OnSettingsChanged(); Rebuild(); };
-                cont.Controls.Add(dots);
-                y += Ui.P(42);
-            }
-
-            Toggle("Лёгкий режим", "Без анимаций и фоновой обработки обложек", s.LiteMode, v =>
-            {
-                s.LiteMode = v;
-                _main.OnSettingsChanged();
-                Rebuild();
-            });
-
-            // ---------------- Воспроизведение ----------------
-            Section("Воспроизведение");
-            string[] hwItems = { "Авто", "D3D11VA", "Выкл" };
-            int hwIdx = s.Hwdec == "no" ? 2 : s.Hwdec == "auto" ? 1 : 0;
-            LabeledSegmented("Аппаратное декодирование", "Авто включает D3D11VA, если GPU и формат видео это поддерживают", hwItems, hwIdx, i =>
-            {
-                s.Hwdec = i == 2 ? "no" : i == 1 ? "auto" : "auto-safe";
-                _main.OnSettingsChanged();
-            });
-            Toggle("Запоминать позицию просмотра", "Продолжать с места остановки", s.RememberPosition, v => { s.RememberPosition = v; _main.OnSettingsChanged(); });
-            Toggle("Подключать субтитры из папки", "Файлы субтитров с тем же именем, что и видео", s.AutoSubs, v => { s.AutoSubs = v; _main.OnSettingsChanged(); });
-            LabeledSegmented("Размер субтитров", null, new[] { "Мелкие", "Обычные", "Крупные" }, s.SubSize == "small" ? 0 : s.SubSize == "large" ? 2 : 1, i =>
-            {
-                s.SubSize = i == 0 ? "small" : i == 2 ? "large" : "normal";
-                _main.OnSettingsChanged();
-            });
-            Toggle("Файлы из папки — в очередь", "Следующие серии и треки запускаются автоматически", s.AutoQueueFolder, v => { s.AutoQueueFolder = v; _main.OnSettingsChanged(); });
-
-            // ---------------- Онлайн-видео ----------------
-            Section("Онлайн-видео");
-            string[] qLabels = { "Авто", "720p", "1080p", "Макс." };
-            string[] qVals = { "auto", "720", "1080", "best" };
-            LabeledSegmented("Качество онлайн-видео", "Поток выбирается yt-dlp при открытии ссылки", qLabels, Math.Max(0, Array.IndexOf(qVals, s.Quality)), i =>
-            {
-                s.Quality = qVals[i];
-                _main.OnSettingsChanged();
-            });
-
-            // yt-dlp block
-            {
-                Lbl("Компонент yt-dlp", 13.5f, false, t.Text, pad, y, cw, Ui.P(22));
-                _lblYtVer = Lbl(YtVersionText(), 11.5f, false, t.Text3, pad, y + Ui.P(21), cw, Ui.P(20));
-                y += Ui.P(46);
-                int bh = Ui.P(34), gap = Ui.P(8);
-                int bw = Math.Max(Ui.P(64), (cw - 2 * gap) / 3);
-                _btnYtCheck = new ButtonEx { Text = "Проверить", TextSize = 12.5f };
-                _btnYtUpdate = new ButtonEx { Text = "Обновить", TextSize = 12.5f };
-                _btnYtRollback = new ButtonEx { Text = "Откатить", TextSize = 12.5f };
-                _btnYtCheck.SetBounds(pad, y, bw, bh);
-                _btnYtUpdate.SetBounds(pad + bw + gap, y, bw, bh);
-                _btnYtRollback.SetBounds(pad + 2 * (bw + gap), y, bw, bh);
-                _btnYtCheck.Click += (s2, e2) => StartYtCheck();
-                _btnYtUpdate.Click += (s2, e2) => StartYtUpdate();
-                _btnYtRollback.Click += (s2, e2) => StartYtRollback();
-                cont.Controls.Add(_btnYtCheck); cont.Controls.Add(_btnYtUpdate); cont.Controls.Add(_btnYtRollback);
-                y += bh + Ui.P(8);
-                _lblYtStatus = Lbl(_ytStatus, 11.5f, false, _ytError.Length > 0 ? t.Error : t.Text2, pad, y, cw, Ui.P(40));
-                _lblYtStatus.AutoEllipsis = true;
-                y += Ui.P(42);
-                _lnkYtDetails = new LinkEx { Text = "Подробности" };
-                _lnkYtDetails.SetBounds(pad, y, Ui.P(90), Ui.P(22));
-                _lnkYtDetails.Visible = _ytLog.Length > 0;
-                _lnkYtDetails.Click += (s2, e2) =>
-                {
-                    _ytDetailsOpen = !_ytDetailsOpen;
-                    _main.ShowLogDialog("Журнал yt-dlp", _ytLog);
-                };
-                cont.Controls.Add(_lnkYtDetails);
-                if (_ytLog.Length > 0) y += Ui.P(26);
-                // Auto-check cadence
-                string[] auLabels = { "Никогда", "Раз в день", "Раз в неделю" };
-                string[] auVals = { "never", "daily", "weekly" };
-                LabeledSegmented("Проверять обновления yt-dlp", "Проверка не скачивает обновление автоматически", auLabels, Math.Max(0, Array.IndexOf(auVals, s.YtDlpAutoUpdate)), i =>
-                {
-                    s.YtDlpAutoUpdate = auVals[i];
-                    _main.OnSettingsChanged();
-                });
-                UpdateYtUi();
-            }
-
-            // FFmpeg block
-            {
-                int fw = Math.Min(Ui.P(104), Math.Max(Ui.P(72), cw / 3));
-                _lblFfStatus = Lbl(FfmpegText(), 11.5f, false, t.Text3, pad, y, Math.Max(Ui.P(80), cw - fw - Ui.P(12)), Ui.P(42));
-                _btnFfInstall = new ButtonEx { Text = "Установить", TextSize = 12.5f };
-                _btnFfInstall.SetBounds(W - pad - fw, y, fw, Ui.P(32));
-                _btnFfInstall.Visible = string.IsNullOrEmpty(_main.Yt.FfmpegPath) && !_ffBusy;
-                _btnFfInstall.Click += (s2, e2) => StartFfmpegInstall();
-                cont.Controls.Add(_btnFfInstall);
-                y += Ui.P(46);
-            }
-
-            // ---------------- Приложение по умолчанию ----------------
-            Section("Приложение по умолчанию");
-            Lbl("Ultra может открывать видео и аудио прямо из Проводника. Windows разрешает смену приложения по умолчанию только с вашего подтверждения.", 11.5f, false, t.Text3, pad, y, cw, Ui.P(48));
-            y += Ui.P(50);
-            Toggle("Добавить Ultra в список приложений для медиафайлов", "Видео и аудио: MP4, MKV, MP3, FLAC и ещё 28 форматов", s.RegisterFiles, v =>
-            {
-                s.RegisterFiles = v;
-                try { if (v) Assoc.RegisterAll(); else Assoc.UnregisterAll(); } catch { }
-                _main.OnSettingsChanged();
-                UpdateAssocUi();
-            });
-            _btnAssoc = new ButtonEx { Text = "Приложения по умолчанию Windows", TextSize = 12.5f };
-            _btnAssoc.SetBounds(pad, y, Math.Min(Ui.P(290), cw), Ui.P(34));
-            _btnAssoc.Click += (s2, e2) =>
-            {
-                try { if (s.RegisterFiles && !Assoc.IsInstalled()) Assoc.RegisterAll(); } catch { }
-                Assoc.OpenDefaultAppsSettings();
+                var pen = Ui.Pen(t.Border, 1f);
+                for (int i = 0; i < dividers.Length; i++)
+                    g.DrawLine(pen, dividers[i].X, dividers[i].Y + 0.5f, dividers[i].Right, dividers[i].Y + 0.5f);
             };
-            cont.Controls.Add(_btnAssoc);
-            y += Ui.P(42);
-            _lblAssocStatus = Lbl(AssocStatusText(), 11.5f, false, t.Text3, pad, y, cw, Ui.P(56));
-            y += Ui.P(62);
 
-            // ---------------- Окно ----------------
-            Section("Окно");
-            Toggle("Закрывать в два клика", "Первый клик по × возвращает на главную, повторный — закрывает плеер", s.CloseToHome, v =>
-            {
-                s.CloseToHome = v;
-                _main.OnSettingsChanged();
-            });
-            Toggle("Оставлять в трее", "При закрытии Ultra остаётся работать в трее — клик по значку мгновенно возвращает окно", s.MinimizeToTray, v =>
-            {
-                s.MinimizeToTray = v;
-                _main.OnSettingsChanged();
-            });
-
-            // ---------------- Обновления ----------------
-            Section("Обновления");
-            _lblUpdStatus = Lbl("", 12f, false, t.Text2, pad, y, cw, Ui.P(46));
-            _lblUpdStatus.AutoEllipsis = true;
-            y += Ui.P(50);
-            {
-                int gapU = Ui.P(8), bhU = Ui.P(34), bwU = Math.Max(Ui.P(110), (cw - gapU) / 2);
-                _btnUpdCheck = new ButtonEx { Text = "Проверить обновления", TextSize = 12.5f };
-                _btnUpdInstall = new ButtonEx { Text = "Скачать и установить", TextSize = 12.5f, Primary = true };
-                _btnUpdCheck.SetBounds(pad, y, bwU, bhU);
-                _btnUpdInstall.SetBounds(pad + bwU + gapU, y, Math.Min(bwU, Math.Max(Ui.P(90), cw - bwU - gapU)), bhU);
-                _btnUpdCheck.Click += (s2, e2) => _main.StartUpdateCheck(true);
-                _btnUpdInstall.Click += (s2, e2) => _main.StartUpdateInstall();
-                cont.Controls.Add(_btnUpdCheck); cont.Controls.Add(_btnUpdInstall);
-                y += bhU + Ui.P(8);
-            }
-            _lnkUpdNotes = new LinkEx { Text = "Что нового в этой версии" };
-            _lnkUpdNotes.SetBounds(pad, y, Math.Min(Ui.P(260), cw), Ui.P(22));
-            _lnkUpdNotes.Click += (s2, e2) =>
-            {
-                var info = _main.UpdateInfo;
-                if (info != null && !string.IsNullOrEmpty(info.Notes))
-                    _main.ShowLogDialog("Ultra " + info.Version + " — что нового", info.Notes);
-            };
-            cont.Controls.Add(_lnkUpdNotes);
-            y += Ui.P(28);
-            Toggle("Проверять обновления автоматически", "Ultra раз в сутки спрашивает GitHub Releases при запуске", s.AutoCheckUpdates, v =>
-            {
-                s.AutoCheckUpdates = v;
-                _main.OnSettingsChanged();
-            });
-
-            // ---------------- Данные ----------------
-            Section("Данные");
-            Lbl("Настройки, история и позиции хранятся только на этом компьютере:", 11.5f, false, t.Text3, pad, y, cw, Ui.P(38));
-            y += Ui.P(40);
-            Lbl(s.DataDir, 11.5f, false, t.Text2, pad, y, cw, Ui.P(44));
-            y += Ui.P(48);
-            _btnClearHistory = new ButtonEx { Text = "Очистить историю", TextSize = 12.5f };
-            _btnClearHistory.SetBounds(pad, y, Math.Min(Ui.P(180), cw), Ui.P(34));
-            _btnClearHistory.Click += (s2, e2) =>
-            {
-                int now = Environment.TickCount;
-                if (IsArmed(_armHistoryUntil, now))
-                {
-                    _armHistoryUntil = 0; _btnClearHistory.SetText("Очистить историю");
-                    Store.ClearRecent();
-                    Store.Positions.Clear();
-                    Store.SavePositions();
-                    _main.OnHistoryCleared();
-                    _main.Toast("История очищена");
-                }
-                else { _armHistoryUntil = now + 3000; UpdateArmedButtons(); _armTimer.Start(); }
-            };
-            cont.Controls.Add(_btnClearHistory);
-            _btnReset = new ButtonEx { Text = "Сбросить настройки", TextSize = 12.5f };
-            _btnReset.SetBounds(pad, y + Ui.P(42), Math.Min(Ui.P(180), cw), Ui.P(34));
-            _btnReset.Click += (s2, e2) =>
-            {
-                int now = Environment.TickCount;
-                if (IsArmed(_armResetUntil, now))
-                {
-                    _armResetUntil = 0; _btnReset.SetText("Сбросить настройки");
-                    s.ResetDefaults();
-                    _main.OnSettingsChanged();
-                    Rebuild();
-                    _main.Toast("Настройки сброшены");
-                }
-                else { _armResetUntil = now + 3000; UpdateArmedButtons(); _armTimer.Start(); }
-            };
-            cont.Controls.Add(_btnReset);
-            y += Ui.P(86);
-
-            Lbl("Ultra " + Settings.AppVersion + " · движок libmpv · онлайн-видео: yt-dlp", 11f, false, t.Text3, pad, y, cw, Ui.P(24), ContentAlignment.MiddleCenter);
-            y += Ui.P(30);
-
+            int contentH = b.Y + Ui.P(14);
             cont.ResumeLayout(true);
             // The viewport is composited (WS_EX_COMPOSITED): Windows paints the whole subtree into ONE
             // off-screen buffer. A child that also keeps its own DoubleBuffered bitmap allocates and
             // blits an extra BufferedGraphics per scroll frame — measurable part of the scroll lag.
             foreach (Control c in cont.Controls) DoubleBufferedProp?.SetValue(c, false, null);
             DoubleBufferedProp?.SetValue(cont, false, null);
-            _scroll.SetContentHeight(y + Ui.P(8));
+            _scroll.SetContentHeight(contentH);
             _scroll.ScrollTo(keepScroll);
             UpdateArmedButtons();
             Invalidate();
-            Perf.Mark($"settings controls={cont.Controls.Count}");
-            ProbeVersionAsync();
-            RefreshUpdateUi();
+            Perf.Mark($"settings tab={_tab} controls={cont.Controls.Count}");
+            if (_tab == TabOnline) { ProbeVersionAsync(); UpdateYtUi(); }
+            if (_tab == TabUpdates) RefreshUpdateUi();
         }
 
-        /// <summary>Refreshes the «Обновления» block from MainForm's update state.</summary>
+        private static readonly System.Reflection.PropertyInfo DoubleBufferedProp =
+            typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        // ================= Tab: Оформление =================
+        private void BuildAppearance(Settings s, Theme t, Builder b)
+        {
+            b.Section("Интерфейс");
+            b.Choice("Стиль интерфейса", "Ultra — цветной; Монохром — чёрно-белый, Golos Text и JetBrains Mono",
+                new[] { "Ultra", "Монохром" }, s.Style == "strofy" ? 1 : 0, i =>
+                {
+                    s.Style = i == 1 ? "strofy" : "ultra";
+                    _main.OnSettingsChanged();
+                    Rebuild();
+                });
+            b.Choice("Тема", "Тёмное или светлое оформление", new[] { "Тёмная", "Светлая" }, s.Theme == "light" ? 1 : 0, i =>
+            {
+                s.Theme = i == 1 ? "light" : "dark";
+                _main.OnSettingsChanged();
+                Rebuild();
+            });
+            if (!t.Strofy)
+            {
+                b.Section("Цвет");
+                b.Accent("Акцент", s.Accent, name => { s.Accent = name; _main.OnSettingsChanged(); Rebuild(); });
+            }
+            b.Section("Скорость");
+            b.Toggle("Лёгкий режим", "Без анимаций и фоновой обработки обложек", s.LiteMode, v =>
+            {
+                s.LiteMode = v;
+                _main.OnSettingsChanged();
+                Rebuild();
+            });
+        }
+
+        // ================= Tab: Воспроизведение =================
+        private void BuildPlayback(Settings s, Theme t, Builder b)
+        {
+            b.Section("Декодирование");
+            string[] hwItems = { "Авто", "D3D11VA", "Выкл" };
+            int hwIdx = s.Hwdec == "no" ? 2 : s.Hwdec == "auto" ? 1 : 0;
+            b.Choice("Аппаратное декодирование", "Авто включает D3D11VA, если GPU и формат видео это поддерживают", hwItems, hwIdx, i =>
+            {
+                s.Hwdec = i == 2 ? "no" : i == 1 ? "auto" : "auto-safe";
+                _main.OnSettingsChanged();
+            }, Ui.P(244));
+
+            b.Section("Просмотр");
+            b.Toggle("Запоминать позицию просмотра", "Продолжать с места остановки", s.RememberPosition, v => { s.RememberPosition = v; _main.OnSettingsChanged(); });
+            b.Toggle("Файлы из папки — в очередь", "Следующие серии и треки запускаются автоматически", s.AutoQueueFolder, v => { s.AutoQueueFolder = v; _main.OnSettingsChanged(); });
+
+            b.Section("Субтитры");
+            b.Toggle("Подключать субтитры из папки", "Файлы субтитров с тем же именем, что и видео", s.AutoSubs, v => { s.AutoSubs = v; _main.OnSettingsChanged(); });
+            b.Choice("Размер субтитров", "Размер текста субтитров на видео", new[] { "Мелкие", "Обычные", "Крупные" }, s.SubSize == "small" ? 0 : s.SubSize == "large" ? 2 : 1, i =>
+            {
+                s.SubSize = i == 0 ? "small" : i == 2 ? "large" : "normal";
+                _main.OnSettingsChanged();
+            }, Ui.P(236));
+        }
+
+        // ================= Tab: Онлайн-видео =================
+        private void BuildOnline(Settings s, Theme t, Builder b)
+        {
+            b.Section("Качество");
+            string[] qLabels = { "Авто", "720p", "1080p", "Макс." };
+            string[] qVals = { "auto", "720", "1080", "best" };
+            b.Choice("Качество онлайн-видео", "Поток выбирается yt-dlp при открытии ссылки", qLabels, Math.Max(0, Array.IndexOf(qVals, s.Quality)), i =>
+            {
+                s.Quality = qVals[i];
+                _main.OnSettingsChanged();
+            }, Ui.P(252));
+
+            b.Section("Компоненты");
+            // yt-dlp block
+            int bh = Ui.P(34), gap = Ui.P(8);
+            int statusH = Ui.P(36), detH = Ui.P(24);
+            int ytH = Ui.P(12) + Ui.P(21) + Ui.P(2) + Ui.P(18) + Ui.P(10) + bh + Ui.P(10) + statusH + detH + Ui.P(4);
+            b.CustomRow(ytH, (top, ix, iw) =>
+            {
+                int y = top + Ui.P(12);
+                b.Label("Компонент yt-dlp", 13.5f, false, t.Text, ix, y, iw, Ui.P(21));
+                y += Ui.P(21) + Ui.P(2);
+                _lblYtVer = b.Label(YtVersionText(), 11.5f, false, t.Text3, ix, y, iw, Ui.P(18));
+                y += Ui.P(18) + Ui.P(10);
+                int bw = Math.Max(Ui.P(64), (iw - 2 * gap) / 3);
+                _btnYtCheck = new ButtonEx { Text = "Проверить", TextSize = 12.5f };
+                _btnYtUpdate = new ButtonEx { Text = "Обновить", TextSize = 12.5f };
+                _btnYtRollback = new ButtonEx { Text = "Откатить", TextSize = 12.5f };
+                _btnYtCheck.SetBounds(ix, y, bw, bh);
+                _btnYtUpdate.SetBounds(ix + bw + gap, y, bw, bh);
+                _btnYtRollback.SetBounds(ix + 2 * (bw + gap), y, bw, bh);
+                _btnYtCheck.Click += (s2, e2) => StartYtCheck();
+                _btnYtUpdate.Click += (s2, e2) => StartYtUpdate();
+                _btnYtRollback.Click += (s2, e2) => StartYtRollback();
+                b.Cont.Controls.Add(_btnYtCheck); b.Cont.Controls.Add(_btnYtUpdate); b.Cont.Controls.Add(_btnYtRollback);
+                y += bh + Ui.P(10);
+                _lblYtStatus = b.Label(_ytStatus, 11.5f, false, _ytError.Length > 0 ? t.Error : t.Text2, ix, y, iw, statusH, ContentAlignment.TopLeft, ellipsis: true);
+                y += statusH;
+                _lnkYtDetails = new LinkEx { Text = "Подробности" };
+                _lnkYtDetails.SetBounds(ix + iw - Ui.P(120), y + Ui.P(2), Ui.P(120), Ui.P(20));
+                _lnkYtDetails.Visible = _ytLog.Length > 0;
+                _lnkYtDetails.Click += (s2, e2) =>
+                {
+                    _ytDetailsOpen = !_ytDetailsOpen;
+                    _main.ShowLogDialog("Журнал yt-dlp", _ytLog);
+                };
+                b.Cont.Controls.Add(_lnkYtDetails);
+            });
+            // Auto-check cadence
+            string[] auLabels = { "Никогда", "Раз в день", "Раз в неделю" };
+            string[] auVals = { "never", "daily", "weekly" };
+            b.Choice("Проверять обновления yt-dlp", "Проверка не скачивает обновление автоматически", auLabels, Math.Max(0, Array.IndexOf(auVals, s.YtDlpAutoUpdate)), i =>
+            {
+                s.YtDlpAutoUpdate = auVals[i];
+                _main.OnSettingsChanged();
+            }, 0);
+            // FFmpeg block
+            int ffSubH = Ui.P(34);
+            int ffRowH = Ui.P(10) + Ui.P(21) + Ui.P(2) + ffSubH + Ui.P(10);
+            b.CustomRow(ffRowH, (top, ix, iw) =>
+            {
+                int fwW = Math.Min(Ui.P(124), Math.Max(Ui.P(84), iw / 3));
+                int leftW = Math.Max(Ui.P(100), iw - fwW - Ui.P(16));
+                int y = top + Ui.P(10);
+                b.Label("FFmpeg", 13.5f, false, t.Text, ix, y, leftW, Ui.P(21));
+                _lblFfStatus = b.Label(FfmpegText(), 11.5f, false, t.Text3, ix, y + Ui.P(23), leftW, ffSubH, ContentAlignment.TopLeft);
+                _btnFfInstall = new ButtonEx { Text = "Установить", TextSize = 12.5f };
+                _btnFfInstall.SetBounds(ix + iw - fwW, top + (ffRowH - Ui.P(34)) / 2, fwW, Ui.P(34));
+                _btnFfInstall.Visible = string.IsNullOrEmpty(_main.Yt.FfmpegPath) && !_ffBusy;
+                _btnFfInstall.Click += (s2, e2) => StartFfmpegInstall();
+                b.Cont.Controls.Add(_btnFfInstall);
+            });
+        }
+
+        // ================= Tab: Окно и Проводник =================
+        private void BuildWindow(Settings s, Theme t, Builder b)
+        {
+            b.Section("Поведение окна");
+            b.Toggle("Закрывать в два клика", "Первый клик по × возвращает на главную, повторный — закрывает плеер", s.CloseToHome, v => { s.CloseToHome = v; _main.OnSettingsChanged(); });
+            b.Toggle("Оставлять в трее", "При закрытии Ultra остаётся работать в трее — клик по значку мгновенно возвращает окно", s.MinimizeToTray, v => { s.MinimizeToTray = v; _main.OnSettingsChanged(); });
+
+            b.Section("Приложение по умолчанию");
+            string intro = "Ultra может открывать видео и аудио прямо из Проводника. Windows разрешает смену приложения по умолчанию только с вашего подтверждения.";
+            var fIntro = Ui.Font(11.5f);
+            int introH = Builder.WrapHeight(intro, fIntro, b.InnerW);
+            b.CustomRow(Ui.P(10) + introH + Ui.P(10), (top, ix, iw) =>
+            {
+                b.Label(intro, 11.5f, false, t.Text3, ix, top + Ui.P(10), iw, introH, ContentAlignment.TopLeft);
+            });
+            b.Toggle("Добавить Ultra в список приложений для медиафайлов", "Видео и аудио: MP4, MKV, MP3, FLAC и ещё 28 форматов", s.RegisterFiles, v =>
+            {
+                s.RegisterFiles = v;
+                try { if (v) Assoc.RegisterAll(); else Assoc.UnregisterAll(); } catch { }
+                _main.OnSettingsChanged();
+                UpdateAssocUi();
+            });
+            int btnW = Math.Min(Math.Max(Ui.P(280), Builder.TextWidth("Приложения по умолчанию Windows", Ui.Font(12.5f)) + Ui.P(32)), b.InnerW);
+            b.CustomRow(Ui.P(10) + Ui.P(34) + Ui.P(10), (top, ix, iw) =>
+            {
+                _btnAssoc = new ButtonEx { Text = "Приложения по умолчанию Windows", TextSize = 12.5f };
+                _btnAssoc.SetBounds(ix, top + Ui.P(10), btnW, Ui.P(34));
+                _btnAssoc.Click += (s2, e2) =>
+                {
+                    try { if (s.RegisterFiles && !Assoc.IsInstalled()) Assoc.RegisterAll(); } catch { }
+                    Assoc.OpenDefaultAppsSettings();
+                };
+                b.Cont.Controls.Add(_btnAssoc);
+            });
+            var fAssoc = Ui.Font(11.5f);
+            int assocH = Ui.P(18);
+            foreach (var st in new[]
+            {
+                "Ultra зарегистрирован. Чтобы назначить его по умолчанию, откройте параметры Windows и выберите Ultra.",
+                "Ultra не зарегистрирован.",
+                "Ultra всё ещё зарегистрирован в системе — выключите переключатель, чтобы убрать.",
+                "Регистрация отключена."
+            }) assocH = Math.Max(assocH, Builder.WrapHeight(st, fAssoc, b.InnerW));
+            assocH += Ui.P(2);
+            b.CustomRow(Ui.P(2) + assocH + Ui.P(12), (top, ix, iw) =>
+            {
+                _lblAssocStatus = b.Label(AssocStatusText(), 11.5f, false, t.Text3, ix, top + Ui.P(2), iw, assocH, ContentAlignment.TopLeft);
+            });
+        }
+
+        // ================= Tab: Обновления Ultra =================
+        private void BuildUpdates(Settings s, Theme t, Builder b)
+        {
+            b.Section("Обновление приложения");
+            int gapU = Ui.P(8), bhU = Ui.P(34);
+            int statusH = Ui.P(48), linkH = Ui.P(24);
+            int updH = Ui.P(12) + statusH + Ui.P(10) + bhU + Ui.P(10) + linkH + Ui.P(8);
+            b.CustomRow(updH, (top, ix, iw) =>
+            {
+                int y = top + Ui.P(12);
+                _lblUpdStatus = b.Label("", 12f, false, t.Text2, ix, y, iw, statusH, ContentAlignment.TopLeft, ellipsis: true);
+                y += statusH + Ui.P(10);
+                int bwU = Math.Max(Ui.P(110), (iw - gapU) / 2);
+                _btnUpdCheck = new ButtonEx { Text = "Проверить обновления", TextSize = 12.5f };
+                _btnUpdInstall = new ButtonEx { Text = "Скачать и установить", TextSize = 12.5f, Primary = true };
+                _btnUpdCheck.SetBounds(ix, y, bwU, bhU);
+                _btnUpdInstall.SetBounds(ix + bwU + gapU, y, Math.Min(bwU, Math.Max(Ui.P(90), iw - bwU - gapU)), bhU);
+                _btnUpdCheck.Click += (s2, e2) => _main.StartUpdateCheck(true);
+                _btnUpdInstall.Click += (s2, e2) => _main.StartUpdateInstall();
+                b.Cont.Controls.Add(_btnUpdCheck); b.Cont.Controls.Add(_btnUpdInstall);
+                y += bhU + Ui.P(10);
+                _lnkUpdNotes = new LinkEx { Text = "Что нового в этой версии" };
+                int lw = Math.Min(Ui.P(260), iw);
+                _lnkUpdNotes.SetBounds(ix + iw - lw, y, lw, Ui.P(22));
+                _lnkUpdNotes.Click += (s2, e2) =>
+                {
+                    var info = _main.UpdateInfo;
+                    if (info != null && !string.IsNullOrEmpty(info.Notes))
+                        _main.ShowLogDialog("Ultra " + info.Version + " — что нового", info.Notes);
+                };
+                b.Cont.Controls.Add(_lnkUpdNotes);
+            });
+            b.Toggle("Проверять обновления автоматически", "Ultra раз в сутки спрашивает GitHub Releases при запуске", s.AutoCheckUpdates, v =>
+            {
+                s.AutoCheckUpdates = v;
+                _main.OnSettingsChanged();
+            });
+        }
+
+        // ================= Tab: Данные =================
+        private void BuildData(Settings s, Theme t, Builder b)
+        {
+            b.Section("Хранение");
+            string storageDesc = "Настройки, история и позиции хранятся только на этом компьютере:";
+            var fDesc = Ui.Font(11.5f);
+            int sdH = Builder.WrapHeight(storageDesc, fDesc, b.InnerW);
+            b.CustomRow(Ui.P(12) + sdH + Ui.P(4) + Ui.P(20) + Ui.P(10), (top, ix, iw) =>
+            {
+                int y = top + Ui.P(12);
+                b.Label(storageDesc, 11.5f, false, t.Text3, ix, y, iw, sdH, ContentAlignment.TopLeft);
+                y += sdH + Ui.P(4);
+                b.Label(s.DataDir ?? "", 12f, false, t.Text2, ix, y, iw, Ui.P(20), ContentAlignment.MiddleLeft, ellipsis: true);
+            });
+
+            b.Section("Очистка и сброс");
+            DangerRow(b, t, _armHistory, "Очистить историю", "Недавние файлы и сохранённые позиции просмотра", () =>
+            {
+                Store.ClearRecent();
+                Store.Positions.Clear();
+                Store.SavePositions();
+                _main.OnHistoryCleared();
+                _main.Toast("История очищена");
+            });
+            DangerRow(b, t, _armReset, "Сбросить настройки", "Вернуть все параметры к значениям по умолчанию", () =>
+            {
+                s.ResetDefaults();
+                _main.OnSettingsChanged();
+                Rebuild();
+                _main.Toast("Настройки сброшены");
+            });
+            b.Footer("Ultra " + Settings.AppVersion + " · движок libmpv · онлайн-видео: yt-dlp");
+        }
+
+        private void DangerRow(Builder b, Theme t, ArmedButton a, string title, string sub, Action onConfirm)
+        {
+            var fBtn = Ui.Font(12.5f);
+            int btnW = Math.Min(b.InnerW, Math.Max(Ui.P(170), Math.Max(Builder.TextWidth(a.Idle, fBtn), Builder.TextWidth(a.Armed, fBtn)) + Ui.P(34)));
+            var fSub = Ui.Font(11.5f);
+            int leftW = Math.Max(Ui.P(120), b.InnerW - btnW - Ui.P(16));
+            int subH = string.IsNullOrEmpty(sub) ? 0 : Builder.WrapHeight(sub, fSub, leftW) + Ui.P(2);
+            int titleH = Ui.P(21);
+            int contentH = titleH + subH;
+            int padV = Ui.P(12);
+            int rowH = Math.Max(Ui.P(58), contentH + 2 * padV);
+            b.CustomRow(rowH, (top, ix, iw) =>
+            {
+                int ty = top + (rowH - contentH) / 2;
+                b.Label(title, 13.5f, false, t.Text, ix, ty, leftW, titleH);
+                if (!string.IsNullOrEmpty(sub)) b.Label(sub, 11.5f, false, t.Text3, ix, ty + titleH, leftW, subH, ContentAlignment.TopLeft);
+                var btn = new ButtonEx { Text = a.Idle, TextSize = 12.5f };
+                btn.SetBounds(ix + iw - btnW, top + (rowH - Ui.P(34)) / 2, btnW, Ui.P(34));
+                btn.Click += (s2, e2) => ArmClick(a, onConfirm);
+                b.Cont.Controls.Add(btn);
+                a.Btn = btn;
+                if (a == _armHistory) _btnClearHistory = btn; else _btnReset = btn;
+            });
+        }
+
+        // ================= Update UI state =================
+        /// <summary>Refreshes the «Обновления Ultra» block from MainForm's update state.</summary>
         public void RefreshUpdateUi()
         {
             if (_lblUpdStatus == null || _lblUpdStatus.IsDisposed) return;
@@ -465,14 +568,9 @@ namespace Ultra.Controls
             _btnUpdInstall.SetText(_main.UpdateDownloading
                 ? ("Загрузка… " + (_main.UpdatePercent >= 0 ? _main.UpdatePercent + "%" : ""))
                 : "Скачать и установить");
-            if (_lnkUpdNotes != null)
+            if (_lnkUpdNotes != null && !_lnkUpdNotes.IsDisposed)
                 _lnkUpdNotes.Visible = _main.UpdateInfo != null && !string.IsNullOrEmpty(_main.UpdateInfo.Notes) && !_main.UpdateDownloading;
         }
-
-        private static readonly System.Reflection.PropertyInfo DoubleBufferedProp =
-            typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-
-        private static bool IsArmed(int until, int now) => until != 0 && unchecked(now - until) < 0;
 
         private string AssocStatusText()
         {
@@ -533,12 +631,13 @@ namespace Ultra.Controls
             }
         }
 
+        // ================= yt-dlp actions =================
         private void StartYtCheck()
         {
             if (_ytBusy) return;
             _ytBusy = true; _ytStatus = "Проверка доступной версии…"; _ytError = ""; _ytLog = ""; UpdateYtUi();
             var yt = _main.Yt;
-            Task.Run(() =>
+            System.Threading.Tasks.Task.Run(() =>
             {
                 string err;
                 string latest = yt.GetLatestVersion(out err);
@@ -574,7 +673,7 @@ namespace Ultra.Controls
             if (_ytBusy) return;
             _ytBusy = true; _ytStatus = "Подготовка обновления…"; _ytError = ""; _ytLog = ""; UpdateYtUi();
             var yt = _main.Yt;
-            Task.Run(() =>
+            System.Threading.Tasks.Task.Run(() =>
             {
                 string newVer, err;
                 bool ok = yt.Update(stage => _main.PostToUi(() => { _ytStatus = stage; UpdateYtUi(); }), out newVer, out err);
@@ -594,7 +693,7 @@ namespace Ultra.Controls
             if (_ytBusy) return;
             _ytBusy = true; _ytStatus = "Возврат к предыдущей версии…"; _ytError = ""; _ytLog = ""; UpdateYtUi();
             var yt = _main.Yt;
-            Task.Run(() =>
+            System.Threading.Tasks.Task.Run(() =>
             {
                 string err;
                 string ver = yt.Rollback(out err);
@@ -614,7 +713,7 @@ namespace Ultra.Controls
             if (_ffBusy) return;
             _ffBusy = true; _ffStatus = "Загрузка FFmpeg…"; _ffError = ""; UpdateYtUi();
             var yt = _main.Yt;
-            Task.Run(() =>
+            System.Threading.Tasks.Task.Run(() =>
             {
                 string err;
                 bool ok = yt.InstallFfmpeg(0, stage => _main.PostToUi(() => { _ffStatus = stage; UpdateYtUi(); }), out err);
@@ -628,22 +727,333 @@ namespace Ultra.Controls
             });
         }
 
+        // ================= Painting =================
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Ui.HighQuality(g);
             var t = Theme.Current;
-            using (var b = new SolidBrush(t.Strofy ? t.Bg : t.Surface)) g.FillRectangle(b, ClientRectangle);
-            using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0.5f, 0, 0.5f, Height);
-            if (t.Strofy)
+            if (t == null) return;
+            g.Clear(t.Bg);
+            var f = Ui.Font(t.Strofy ? 21f : 20f, FontStyle.Bold);
+            Ui.DrawText(g, "Настройки", f, t.Text, new RectangleF(_blockX, 0, Math.Max(10, _blockW - Ui.P(48)), _headerH), Ui.SfLeft);
+            var fv = t.Strofy ? Ui.Mono(10.5f) : Ui.Font(11f);
+            Ui.DrawText(g, "Ultra " + Settings.AppVersion, fv, t.Text3, new RectangleF(_blockX, Height - Ui.P(28), Ui.P(226), Ui.P(18)), Ui.SfLeft);
+        }
+
+        // ================= Row / card builder =================
+        private sealed class Builder
+        {
+            public readonly MainForm Main;
+            public readonly Panel Cont;
+            public readonly Theme T;
+            public readonly Color PageBg, CardBg;
+            public readonly int W, Pad, Cw, InnerX, InnerW;
+            public int Y;
+            public readonly List<RectangleF> Cards = new List<RectangleF>();
+            public readonly List<RectangleF> Dividers = new List<RectangleF>();
+            private bool _inCard, _hasRows, _anySection;
+            private int _cardTop;
+
+            public Builder(MainForm main, Panel cont, Theme t, Color pageBg, Color cardBg, int viewportW)
             {
-                // Minimal caption: small uppercase monospace, inkFaint — like「НАСТРОЙКИ」in HolychordsParser.
-                Ui.DrawText(g, "НАСТРОЙКИ", Ui.Mono(10.5f, FontStyle.Bold), t.Text3, new RectangleF(Ui.P(20), 0, Width - Ui.P(70), Ui.P(52)), Ui.SfLeft);
+                Main = main; Cont = cont; T = t; PageBg = pageBg; CardBg = cardBg; W = viewportW;
+                Pad = Ui.P(4);
+                Cw = Math.Max(Ui.P(200), W - 2 * Pad);
+                InnerX = Pad + Ui.P(16);
+                InnerW = Math.Max(Ui.P(140), Cw - Ui.P(32));
+                Y = Ui.P(10);
             }
-            else
+
+            public static int WrapHeight(string text, Font f, int width)
             {
-                var f = Ui.Font(15f, FontStyle.Bold);
-                Ui.DrawText(g, "Настройки", f, t.Text, new RectangleF(Ui.P(20), 0, Width - Ui.P(70), Ui.P(52)), Ui.SfLeft);
-                using (var pen = new Pen(t.Border, 1f)) g.DrawLine(pen, 0, Ui.P(52) - 0.5f, Width, Ui.P(52) - 0.5f);
+                if (string.IsNullOrEmpty(text) || width <= 0) return 0;
+                var sz = TextRenderer.MeasureText(text, f, new Size(width, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                return sz.Height;
+            }
+
+            public static int TextWidth(string text, Font f)
+            {
+                if (string.IsNullOrEmpty(text)) return 0;
+                return TextRenderer.MeasureText(text, f, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            }
+
+            public Label Label(string text, float size, bool bold, Color color, int x, int y, int w, int h,
+                ContentAlignment align = ContentAlignment.MiddleLeft, bool mono = false, bool ellipsis = false)
+            {
+                var f = mono ? Ui.Mono(size, bold ? FontStyle.Bold : FontStyle.Regular) : Ui.Font(size, bold ? FontStyle.Bold : FontStyle.Regular);
+                var l = new Label
+                {
+                    Text = text ?? "", Font = f, ForeColor = color, BackColor = _inCard ? CardBg : PageBg,
+                    AutoSize = false, Location = new Point(x, y), Size = new Size(Math.Max(1, w), Math.Max(1, h)),
+                    TextAlign = align, UseMnemonic = false, AutoEllipsis = ellipsis
+                };
+                Cont.Controls.Add(l);
+                return l;
+            }
+
+            public void Section(string title)
+            {
+                if (_inCard) EndCard();
+                Y += _anySection ? Ui.P(18) : Ui.P(2);
+                _anySection = true;
+                if (T.Strofy)
+                    Label(title.ToUpperInvariant(), 10.5f, true, T.Text3, Pad + Ui.P(4), Y, Cw - Ui.P(8), Ui.P(22), ContentAlignment.MiddleLeft, mono: true);
+                else
+                    Label(title, 12f, true, T.Text3, Pad + Ui.P(4), Y, Cw - Ui.P(8), Ui.P(22));
+                Y += Ui.P(26);
+                _cardTop = Y;
+                _inCard = true;
+                _hasRows = false;
+                Y += Ui.P(4);
+            }
+
+            public void EndCard()
+            {
+                if (!_inCard) return;
+                int bottom = Y + Ui.P(4);
+                Cards.Add(new RectangleF(Pad, _cardTop, Cw, bottom - _cardTop));
+                _inCard = false;
+                _hasRows = false;
+                Y = bottom + Ui.P(4);
+            }
+
+            public void Finish()
+            {
+                if (_inCard) EndCard();
+                Y += Ui.P(16);
+            }
+
+            public void Footer(string text)
+            {
+                if (_inCard) EndCard();
+                Y += Ui.P(8);
+                Label(text, 11f, false, T.Text3, Pad, Y, Cw, Ui.P(22), ContentAlignment.MiddleCenter);
+                Y += Ui.P(22);
+            }
+
+            private void RowStart()
+            {
+                if (_hasRows) Dividers.Add(new RectangleF(InnerX, Y, InnerW, 1));
+                _hasRows = true;
+            }
+
+            public CheckBoxEx Toggle(string title, string sub, bool value, Action<bool> onChange)
+            {
+                RowStart();
+                var fSub = Ui.Font(11.5f);
+                int cbSize = Ui.P(24);
+                int leftW = Math.Max(Ui.P(120), InnerW - cbSize - Ui.P(16));
+                int titleH = Ui.P(21);
+                int subH = string.IsNullOrEmpty(sub) ? 0 : WrapHeight(sub, fSub, leftW) + Ui.P(2);
+                int contentH = titleH + subH;
+                int padV = Ui.P(10);
+                int rowH = Math.Max(Ui.P(46), contentH + 2 * padV);
+                int top = Y + (rowH - contentH) / 2;
+                var lbl = Label(title, 13.5f, false, T.Text, InnerX, top, leftW, titleH);
+                Label sl = null;
+                if (!string.IsNullOrEmpty(sub))
+                    sl = Label(sub, 11.5f, false, T.Text3, InnerX, top + titleH, leftW, subH, ContentAlignment.TopLeft);
+                var cb = new CheckBoxEx { Location = new Point(InnerX + InnerW - cbSize, Y + (rowH - cbSize) / 2), Size = new Size(cbSize, cbSize), TabStop = true };
+                cb.SetChecked(value);
+                cb.CheckedChanged += v => onChange?.Invoke(v);
+                if (onChange != null)
+                {
+                    // The whole row is clickable, not just the small check box.
+                    lbl.Cursor = Cursors.Hand; lbl.Click += (s2, e2) => cb.SetChecked(!cb.Checked, true);
+                    if (sl != null) { sl.Cursor = Cursors.Hand; sl.Click += (s2, e2) => cb.SetChecked(!cb.Checked, true); }
+                }
+                Cont.Controls.Add(cb);
+                Y += rowH;
+                return cb;
+            }
+
+            private SegmentedControl MakeSegmented(string[] items, int selected, Action<int> onChange, int x, int y, int w, int h)
+            {
+                var sc = new SegmentedControl { Location = new Point(x, y), Size = new Size(w, h), Font = Ui.Font(12.5f) };
+                sc.SetItems(items, selected);
+                sc.SelectionChanged += i => onChange?.Invoke(i);
+                Cont.Controls.Add(sc);
+                return sc;
+            }
+
+            /// <summary>Labelled option selector. segW &lt; 0 → default right-aligned segment width;
+            /// 0 → segments span the full row width under the caption; &gt; 0 → explicit width.</summary>
+            public SegmentedControl Choice(string title, string sub, string[] items, int selected, Action<int> onChange, int segW = -1)
+            {
+                RowStart();
+                var fSub = Ui.Font(11.5f);
+                int segH = Ui.P(34);
+                int padV = Ui.P(10);
+                int titleH = Ui.P(21);
+                if (segW < 0) segW = Ui.P(252);
+                if (segW > 0)
+                {
+                    int leftW = Math.Max(Ui.P(120), InnerW - segW - Ui.P(16));
+                    int subH = string.IsNullOrEmpty(sub) ? 0 : WrapHeight(sub, fSub, leftW) + Ui.P(2);
+                    int contentH = titleH + subH;
+                    int rowH = Math.Max(Ui.P(54), Math.Max(contentH, segH) + 2 * padV);
+                    int top = Y + (rowH - contentH) / 2;
+                    Label(title, 13.5f, false, T.Text, InnerX, top, leftW, titleH);
+                    if (!string.IsNullOrEmpty(sub)) Label(sub, 11.5f, false, T.Text3, InnerX, top + titleH, leftW, subH, ContentAlignment.TopLeft);
+                    var sc = MakeSegmented(items, selected, onChange, InnerX + InnerW - segW, Y + (rowH - segH) / 2, segW, segH);
+                    Y += rowH;
+                    return sc;
+                }
+                else
+                {
+                    int subH = string.IsNullOrEmpty(sub) ? 0 : WrapHeight(sub, fSub, InnerW) + Ui.P(2);
+                    int top = Y + padV;
+                    Label(title, 13.5f, false, T.Text, InnerX, top, InnerW, titleH);
+                    if (!string.IsNullOrEmpty(sub)) Label(sub, 11.5f, false, T.Text3, InnerX, top + titleH, InnerW, subH, ContentAlignment.TopLeft);
+                    int segY = top + titleH + subH + Ui.P(10);
+                    var sc = MakeSegmented(items, selected, onChange, InnerX, segY, InnerW, segH);
+                    Y = segY + segH + padV;
+                    return sc;
+                }
+            }
+
+            public void Accent(string title, string selected, Action<string> onChange)
+            {
+                RowStart();
+                int dotsW = Ui.P(152), dotsH = Ui.P(32), rowH = Ui.P(52);
+                Label(title, 13.5f, false, T.Text, InnerX, Y, InnerW - dotsW - Ui.P(16), rowH);
+                var dots = new AccentDots(selected) { Location = new Point(InnerX + InnerW - dotsW, Y + (rowH - dotsH) / 2), Size = new Size(dotsW, dotsH) };
+                dots.Changed += name => onChange?.Invoke(name);
+                Cont.Controls.Add(dots);
+                Y += rowH;
+            }
+
+            public void CustomRow(int height, Action<int, int, int> build)
+            {
+                RowStart();
+                build?.Invoke(Y, InnerX, InnerW);
+                Y += height;
+            }
+        }
+    }
+
+    /// <summary>Vertical tab list of the settings overlay: icon + label rows, keyboard and mouse navigation.</summary>
+    internal sealed class SettingsTabRail : Control
+    {
+        public string[] Titles = new string[0];
+        public string[] Glyphs = new string[0];
+        public int Selected;
+        public event Action<int> SelectedChanged;
+        private int _hover = -1;
+
+        public SettingsTabRail()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Current != null ? Theme.Current.Bg : Color.FromArgb(0x11, 0x12, 0x15);
+            TabStop = true;
+        }
+
+        private int ItemH => Ui.P(40);
+        private int Gap => Ui.P(4);
+        private int Count => Math.Min(Titles?.Length ?? 0, Glyphs?.Length ?? 0);
+
+        public void SetSelected(int idx)
+        {
+            if (idx < 0 || idx >= Titles.Length) return;
+            if (Selected == idx) return;
+            Selected = idx;
+            Invalidate();
+        }
+
+        private RectangleF ItemRect(int i) => new RectangleF(0, i * (ItemH + Gap), Width, ItemH);
+
+        private int Hit(Point p)
+        {
+            int n = Count;
+            for (int i = 0; i < n; i++) if (ItemRect(i).Contains(p)) return i;
+            return -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int h = Hit(e.Location);
+            if (h != _hover) { _hover = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (_hover != -1) { _hover = -1; Cursor = Cursors.Default; Invalidate(); }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                int h = Hit(e.Location);
+                if (h >= 0)
+                {
+                    Focus();
+                    if (h != Selected) { Selected = h; Invalidate(); SelectedChanged?.Invoke(h); }
+                    return;
+                }
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            if (keyData == Keys.Up || keyData == Keys.Down || keyData == Keys.Left || keyData == Keys.Right || keyData == Keys.Home || keyData == Keys.End) return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            int n = Count;
+            if (n > 0)
+            {
+                int ni = Selected;
+                if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Right) ni = Math.Min(n - 1, Selected + 1);
+                else if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Left) ni = Math.Max(0, Selected - 1);
+                else if (e.KeyCode == Keys.Home) ni = 0;
+                else if (e.KeyCode == Keys.End) ni = n - 1;
+                if (ni != Selected)
+                {
+                    Selected = ni; Invalidate(); SelectedChanged?.Invoke(ni); e.Handled = true;
+                    return;
+                }
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; Ui.HighQuality(g);
+            var t = Theme.Current;
+            if (t == null) return;
+            int n = Count;
+            for (int i = 0; i < n; i++)
+            {
+                var r = ItemRect(i);
+                bool sel = i == Selected;
+                bool hot = i == _hover && !sel;
+                float rad = Ui.Pf(t.Strofy ? 8 : 10);
+                Color fgTitle, fgIcon;
+                if (sel)
+                {
+                    if (t.Strofy) { Ui.FillRound(g, t.SurfaceHi2, r, rad); fgTitle = t.Text; fgIcon = t.Text; }
+                    else { Ui.FillRound(g, Ui.WithAlpha(t.Accent, t.Dark ? 44 : 28), r, rad); fgTitle = t.Accent; fgIcon = t.Accent; }
+                }
+                else if (hot)
+                {
+                    Ui.FillRound(g, t.Strofy ? t.SurfaceHi : Ui.WithAlpha(t.Text, t.Dark ? 16 : 12), r, rad);
+                    fgTitle = t.Text; fgIcon = t.Text2;
+                }
+                else { fgTitle = t.Text2; fgIcon = t.Text3; }
+                Ico.Draw(g, Glyphs[i], fgIcon, r.X + Ui.Pf(23), r.Y + r.Height / 2f, Ui.Pf(18));
+                var f = Ui.Font(13f, sel ? FontStyle.Bold : FontStyle.Regular);
+                Ui.DrawText(g, Titles[i], f, fgTitle, new RectangleF(r.X + Ui.Pf(38), r.Y, Math.Max(10, r.Width - Ui.Pf(46)), r.Height), Ui.SfLeft);
+                if (Focused && ShowFocusCues && sel)
+                    Ui.StrokeRound(g, t.Strofy ? t.Text : t.Accent, new RectangleF(r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2), rad, 1.5f);
             }
         }
     }
