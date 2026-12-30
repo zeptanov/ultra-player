@@ -19,6 +19,9 @@ namespace Ultra
         private const string PipeName = "UltraMediaPlayer.Pipe";
         private static volatile MainForm _main;
 
+        /// <summary>Running main window (used by the local MCP control channel).</summary>
+        public static MainForm MainInstance => _main;
+
         // Optional profile suffix (ULTRA_PROFILE=<name>) plus ULTRA_DATA_DIR (see Settings.ResolveDataDir):
         // lets a second, isolated instance run next to the main one (tests, portable setups).
         private static string ProfileSuffix()
@@ -69,7 +72,9 @@ namespace Ultra
 
                 StartPipeServer();
                 _main = new MainForm(args);
+                try { McpServer.Sync(_main); } catch { }
                 Application.Run(_main);
+                try { McpServer.StopNow(); } catch { }
                 _main = null;
                 GC.KeepAlive(mutex);
             }

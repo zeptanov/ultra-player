@@ -5,7 +5,7 @@
 ; удаляется автоматически.
 
 #define MyAppName "Ultra"
-#define MyAppVersion "1.3.15"
+#define MyAppVersion "1.3.16"
 #define MyAppPublisher "Ultra"
 #define MyAppExeName "Ultra.exe"
 #define MyAppId "{7C4B8E62-5B93-4C0E-9F1D-2A6D8E4A1C37}"
@@ -77,6 +77,8 @@ Source: "..\dist\Ultra\Ultra.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\Ultra\Ultra.exe.config"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\Ultra\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\Ultra\yt-dlp\yt-dlp.exe"; DestDir: "{app}\yt-dlp"; Flags: ignoreversion
+Source: "..\tools\mcp-server.mjs"; DestDir: "{app}\mcp"; Flags: ignoreversion
+Source: "..\tools\package.json"; DestDir: "{app}\mcp"; Flags: ignoreversion
 
 [Icons]
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon

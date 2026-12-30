@@ -452,6 +452,13 @@ namespace Ultra.Controls
             {
                 _lblAssocStatus = b.Label(AssocStatusText(), 11.5f, false, t.Text3, ix, top + Ui.P(2), iw, assocH, ContentAlignment.TopLeft);
             });
+
+            b.Section("Внешнее управление");
+            b.Toggle("MCP-сервер", "Локальный канал для ИИ-ассистентов (Multitool, OpenCode и других MCP-клиентов): состояние плеера и управление воспроизведением", s.McpServer, v =>
+            {
+                s.McpServer = v;
+                _main.OnSettingsChanged();
+            });
         }
 
         // ================= Tab: Обновления Ultra =================

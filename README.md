@@ -47,6 +47,24 @@ Windows не позволяет приложению молча назначат
 
 Переключатель «Добавить Ultra в список приложений» включает/выключает регистрацию.
 
+## MCP-сервер (управление из ИИ-ассистентов)
+
+Ultra умеет управляться извне через локальный канал (именованная труба
+`\\.\pipe\UltraMediaPlayer.Mcp`, для профиля `ULTRA_PROFILE` — с суффиксом):
+
+- **Включение:** Настройки → «Окно и Проводник» → «Внешнее управление» → «MCP-сервер»
+  (включён по умолчанию). Принудительно: переменная окружения `ULTRA_MCP=1` или `0`.
+- **MCP-сервер:** `tools/mcp-server.mjs` — Node.js без зависимостей, stdio JSON-RPC 2.0.
+  Запуск: `node tools/mcp-server.mjs`. Инструменты: `ultra_status`, `ultra_open`,
+  `ultra_play_pause`, `ultra_play`, `ultra_pause`, `ultra_next`, `ultra_prev`,
+  `ultra_seek`, `ultra_seek_relative`, `ultra_volume`, `ultra_mute`, `ultra_speed`,
+  `ultra_repeat`, `ultra_shuffle`, `ultra_queue`, `ultra_queue_play`, `ultra_recent`,
+  `ultra_home`, `ultra_show`, `ultra_screenshot`.
+- **Multitool:** запись `mcp.ultra` в `~/.config/gigatool/opencode.json`.
+- **OpenCode:** запись `mcp.servers.ultra` в `~/.config/opencode/opencode.json`.
+- Протокол канала: построчный JSON `{"id":1,"cmd":"status"}` →
+  `{"id":1,"ok":true,"result":{...}}`; можно дёргать и напрямую из скриптов.
+
 ## Горячие клавиши
 
 | Действие | Клавиши |

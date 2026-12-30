@@ -1,0 +1,9 @@
+{
+  "name": "ultra-player-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server (stdio, no dependencies) for the Ultra media player local control channel",
+  "main": "mcp-server.mjs",
+  "bin": { "ultra-mcp": "mcp-server.mjs" }
+}

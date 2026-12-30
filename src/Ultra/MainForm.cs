@@ -266,6 +266,7 @@ namespace Ultra.Controls
             LayoutChildren();
             if (S.AspectLock) ApplyAspectLockToWindow();
             UpdateVideoAlign();
+            try { McpServer.Sync(this); } catch { }
             S.Save();
             Invalidate(true);
         }

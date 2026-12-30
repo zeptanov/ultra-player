@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.3.16 — 2026-12-30
+
+- Встроен локальный канал управления для MCP-клиентов и скриптов: именованная труба
+  `\\.\pipe\UltraMediaPlayer.Mcp` (для изолированного профиля — с суффиксом
+  `ULTRA_PROFILE`), протокол — построчный JSON (`{"id":1,"cmd":"status"}` →
+  `{"id":1,"ok":true,"result":{...}}`). Команды: `status`, `open` (файл/папка/URL),
+  `open_file`, `open_url`, `play`, `pause`, `play_pause`, `next`, `prev`, `seek`,
+  `seek_relative`, `volume`, `mute`, `speed`, `repeat`, `shuffle`, `queue`,
+  `queue_play`, `recent`, `home`, `show`, `screenshot`.
+- В настройках появилась секция «Внешнее управление» (вкладка «Окно и Проводник») с
+  переключателем «MCP-сервер»: включён по умолчанию, при выключении канал сразу
+  закрывается, при включении — поднимается заново. Принудительно: переменная `ULTRA_MCP=1/0`.
+- Добавлен MCP-сервер `tools/mcp-server.mjs` (Node.js, без зависимостей, stdio JSON-RPC
+  2.0, протокол MCP 2025-06-18): 20 инструментов `ultra_status`, `ultra_open`,
+  `ultra_play_pause`, `ultra_play`, `ultra_pause`, `ultra_next`, `ultra_prev`,
+  `ultra_seek`, `ultra_seek_relative`, `ultra_volume`, `ultra_mute`, `ultra_speed`,
+  `ultra_repeat`, `ultra_shuffle`, `ultra_queue`, `ultra_queue_play`, `ultra_recent`,
+  `ultra_home`, `ultra_show`, `ultra_screenshot`. Прокидывает вызовы в Ultra через
+  named pipe с короткими ретраями на пересоздание канала.
+- MCP-сервер прописан в конфигурации Multitool (`~/.config/gigatool/opencode.json`,
+  `mcp.ultra`) и OpenCode (`~/.config/opencode/opencode.json`, `mcp.servers.ultra`);
+  установщик кладёт копию сервера в `{app}\mcp`.
+- 1.3.16 в установщике и сборке.
+
 ## 1.3.15 — 2026-12-29
 
 - Настройки теперь открываются не боковой выдвижной панелью, а полнооконным слоем поверх
