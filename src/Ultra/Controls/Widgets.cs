@@ -171,6 +171,10 @@ namespace Ultra.Controls
         public bool ShowTimeBubble;     // render the hover preview pill inside this control (on top of the track)
         public Func<double, string> BubbleText; // fraction (0..1) → label; default is time in seconds
         public Color? OpaqueBack;       // when set, paints this colour itself instead of transparent parent cascade
+        /// <summary>Non-linear position↔value mapping (logarithmic volume taper). When set, the
+        /// track position is the mapped fraction of Max and wheel/arrow steps move in position space.</summary>
+        public Func<double, double> PosToValueFunc;   // fraction 0..1 → Value
+        public Func<double, double> ValueToPosFunc;   // Value → fraction 0..1
         public event Action<double> ValueChangedWhileDragging;
         public event Action<double> ValueCommitted;
         public event Action<double> HoverChanged;
@@ -203,11 +207,14 @@ namespace Ultra.Controls
             if (Math.Abs(v - Value) > 0.0001) { Value = v; Invalidate(); }
         }
 
+        private double FractionOf(double v) => ValueToPosFunc != null ? Math.Max(0, Math.Min(1, ValueToPosFunc(Math.Max(0, Math.Min(Max, v))))) : (Max > 0 ? Math.Max(0, Math.Min(Max, v)) / Max : 0);
+
         private double PosToValue(int x)
         {
             float pad = ThumbRadius + 2;
             float w = Math.Max(1, Width - pad * 2);
             double f = Math.Max(0, Math.Min(1, (x - pad) / w));
+            if (PosToValueFunc != null) return Math.Max(0, Math.Min(Max, PosToValueFunc(f)));
             return f * Max;
         }
 
@@ -215,7 +222,7 @@ namespace Ultra.Controls
         {
             float pad = ThumbRadius + 2;
             float w = Math.Max(1, Width - pad * 2);
-            float f = Max > 0 ? (float)(Math.Max(0, Math.Min(Max, v)) / Max) : 0;
+            float f = (float)FractionOf(v);
             return pad + f * w;
         }
 
@@ -280,8 +287,20 @@ namespace Ultra.Controls
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            double step = Max > 0 ? Max / 100 : 1;
-            double v = Math.Max(0, Math.Min(Max, Value + Math.Sign(e.Delta) * step * 2));
+            double v;
+            if (PosToValueFunc != null)
+            {
+                // Curved sliders (volume): the wheel moves the track position by the same
+                // fraction as the flat mode (2 %), then maps back to a value.
+                double pos = FractionOf(Value) + Math.Sign(e.Delta) * 0.02;
+                v = PosToValueFunc(Math.Max(0, Math.Min(1, pos)));
+                v = Math.Max(0, Math.Min(Max, v));
+            }
+            else
+            {
+                double step = Max > 0 ? Max / 100 : 1;
+                v = Math.Max(0, Math.Min(Max, Value + Math.Sign(e.Delta) * step * 2));
+            }
             Value = v;
             ValueCommitted?.Invoke(v);
             Invalidate();
@@ -299,18 +318,29 @@ namespace Ultra.Controls
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            double step = Max > 0 ? Max * (e.Shift ? 0.1 : 0.02) : 1;
-            if (Max >= 50 && Max <= 130 && !Big) step = 5; // volume
             double v = Value;
-            switch (e.KeyCode)
+            if (e.KeyCode == Keys.Home) v = 0;
+            else if (e.KeyCode == Keys.End) v = Max;
+            else if (PosToValueFunc != null && (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right || e.KeyCode == Keys.Up || e.KeyCode == Keys.Down))
             {
-                case Keys.Left: case Keys.Down: v -= step; break;
-                case Keys.Right: case Keys.Up: v += step; break;
-                case Keys.Home: v = 0; break;
-                case Keys.End: v = Max; break;
-                default: base.OnKeyDown(e); return;
+                double dir = (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) ? 1 : -1;
+                // Volume-like sliders step by 5/130 of the track (matches the flat-volume step).
+                double posStep = (Max >= 50 && Max <= 130 && !Big) ? 5.0 / Max : 0.02;
+                double pos = FractionOf(Value) + dir * posStep;
+                v = PosToValueFunc(Math.Max(0, Math.Min(1, pos)));
             }
-            if (!Big) step = 5;
+            else
+            {
+                double step = Max > 0 ? Max * (e.Shift ? 0.1 : 0.02) : 1;
+                if (Max >= 50 && Max <= 130 && !Big) step = 5; // flat volume
+                switch (e.KeyCode)
+                {
+                    case Keys.Left: case Keys.Down: v -= step; break;
+                    case Keys.Right: case Keys.Up: v += step; break;
+                    default: base.OnKeyDown(e); return;
+                }
+                if (!Big) step = 5;
+            }
             v = Math.Max(0, Math.Min(Max, v));
             Value = v;
             _kbActive = true;
@@ -1177,7 +1207,30 @@ namespace Ultra.Controls
         }
     }
 
-    /// <summary>A modern tooltip / small floating label drawn by the app (no native balloon).
+    /// <summary>Read-only monospace text block (e.g. a copyable MCP config snippet) with a rounded backdrop.</summary>
+    internal sealed class CodeBlock : Control
+    {
+        public new string Text = "";
+        public Color BoxBack, BoxBorder, TextColor;
+        public CodeBlock()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            TabStop = false;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; Ui.HighQuality(g);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            Ui.FillRound(g, BoxBack, r, Ui.Pf(8));
+            Ui.StrokeRound(g, BoxBorder, r, Ui.Pf(8), 1f);
+            var f = Ui.Mono(11f);
+            TextRenderer.DrawText(g, Text ?? "", f,
+                new Rectangle(Ui.P(12), Ui.P(10), Math.Max(1, Width - Ui.P(24)), Math.Max(1, Height - Ui.P(20))),
+                TextColor, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    /// <summary>A modern tooltip / small floating label drawn by the app (no native balloon).</summary>
     /// Shown after a short hover delay so sweeping across buttons creates no window churn.</summary>
     internal sealed class TipWindow : Form
     {

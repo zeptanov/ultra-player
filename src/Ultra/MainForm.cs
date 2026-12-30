@@ -354,11 +354,12 @@ namespace Ultra.Controls
             int contentW = Math.Max(Ui.P(120), W - queueW);
             var content = new Rectangle(0, topH, contentW, Math.Max(Ui.P(100), H - topH));
 
-            // Settings open as a full-window overlay above every other control, not as a side drawer.
+            // Settings open as a full-window overlay above the content, not as a side drawer.
+            // The top bar stays above it so the window controls (traffic lights) remain reachable.
             bool settingsVis = _settingsVisible;
             bool queueVis = _playlistVisible && queueW > 0 && !settingsVis;
             _settingsPanel.Visible = settingsVis;
-            if (settingsVis) _settingsPanel.SetBounds(0, 0, W, H);
+            if (settingsVis) _settingsPanel.SetBounds(0, topH, W, Math.Max(Ui.P(100), H - topH));
             _queuePanel.Visible = queueVis;
             if (queueVis) _queuePanel.SetBounds(contentW, topH, queueW, H - topH);
 
@@ -395,9 +396,9 @@ namespace Ultra.Controls
                 if (_ready && _overlayVisible && !_overlayTimer.Enabled) _overlayTimer.Start();
             }
             else _videoBar.Visible = false;
-            if (topVisible) _topBar.BringToFront();
             if (queueVis) _queuePanel.BringToFront();
             if (settingsVis) _settingsPanel.BringToFront();
+            if (topVisible) _topBar.BringToFront();
             if (audioStage) _audioBar.LayoutControls();
             if (videoStage) _videoBar.LayoutControls();
             EnsureUiTimer();

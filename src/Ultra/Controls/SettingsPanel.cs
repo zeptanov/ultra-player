@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
+using System.Text;
 using System.Windows.Forms;
 using Ultra.Core;
 using Ultra.Screens;
@@ -9,14 +11,14 @@ using Ultra.UI;
 namespace Ultra.Controls
 {
     /// <summary>Full-window settings overlay: a vertical tab rail on the left (appearance, playback,
-    /// online video, window &amp; Explorer, updates, data) and grouped settings cards on the right.
-    /// The panel covers the whole client area above every other control, not a separate window.</summary>
+    /// online video, window &amp; Explorer, MCP server, updates, data) and grouped settings cards on the right.
+    /// The panel covers the client area below the top bar (the window controls stay reachable).</summary>
     internal sealed class SettingsPanel : Control
     {
-        public const int TabAppearance = 0, TabPlayback = 1, TabOnline = 2, TabWindow = 3, TabUpdates = 4, TabData = 5;
-        private const int TabCount = 6;
-        private static readonly string[] TabTitles = { "Оформление", "Воспроизведение", "Онлайн-видео", "Окно и Проводник", "Обновления Ultra", "Данные" };
-        private static readonly string[] TabGlyphs = { Ico.Palette, Ico.PlayCircle, Ico.Public, Ico.PictureInPicture, Ico.SystemUpdate, Ico.Save };
+        public const int TabAppearance = 0, TabPlayback = 1, TabOnline = 2, TabWindow = 3, TabMcp = 4, TabUpdates = 5, TabData = 6;
+        private const int TabCount = 7;
+        private static readonly string[] TabTitles = { "Оформление", "Воспроизведение", "Онлайн-видео", "Окно и Проводник", "MCP-сервер", "Обновления Ultra", "Данные" };
+        private static readonly string[] TabGlyphs = { Ico.Palette, Ico.PlayCircle, Ico.Public, Ico.PictureInPicture, Ico.Link, Ico.SystemUpdate, Ico.Save };
 
         private readonly MainForm _main;
         private readonly SettingsTabRail _tabs;
@@ -233,6 +235,7 @@ namespace Ultra.Controls
                 case TabPlayback: BuildPlayback(s, t, b); break;
                 case TabOnline: BuildOnline(s, t, b); break;
                 case TabWindow: BuildWindow(s, t, b); break;
+                case TabMcp: BuildMcp(s, t, b); break;
                 case TabUpdates: BuildUpdates(s, t, b); break;
                 default: BuildData(s, t, b); break;
             }
@@ -316,6 +319,13 @@ namespace Ultra.Controls
                 s.Hwdec = i == 2 ? "no" : i == 1 ? "auto" : "auto-safe";
                 _main.OnSettingsChanged();
             }, Ui.P(244));
+
+            b.Section("Звук");
+            b.Toggle("Логарифмическая громкость", "Ползунок и клавиши меняют громкость равными шагами по восприятию: тихие уровни настраиваются точнее, громкие — плавнее", s.LogVolume, v =>
+            {
+                s.LogVolume = v;
+                _main.OnSettingsChanged();
+            });
 
             b.Section("Просмотр");
             b.Toggle("Запоминать позицию просмотра", "Продолжать с места остановки", s.RememberPosition, v => { s.RememberPosition = v; _main.OnSettingsChanged(); });
@@ -452,13 +462,114 @@ namespace Ultra.Controls
             {
                 _lblAssocStatus = b.Label(AssocStatusText(), 11.5f, false, t.Text3, ix, top + Ui.P(2), iw, assocH, ContentAlignment.TopLeft);
             });
+        }
 
-            b.Section("Внешнее управление");
+        // ================= Tab: MCP-сервер =================
+        private void BuildMcp(Settings s, Theme t, Builder b)
+        {
+            b.Section("Сервер");
             b.Toggle("MCP-сервер", "Локальный канал для ИИ-ассистентов (Multitool, OpenCode и других MCP-клиентов): состояние плеера и управление воспроизведением", s.McpServer, v =>
             {
                 s.McpServer = v;
                 _main.OnSettingsChanged();
             });
+
+            b.Section("Подключение");
+            string intro = "Скопируйте конфигурацию и добавьте её в раздел mcp настроек MCP-клиента (в Multitool — mcp, в OpenCode — mcp.servers). Ultra должен быть запущен, а MCP-сервер включён.";
+            var fIntro = Ui.Font(11.5f);
+            int introH = Builder.WrapHeight(intro, fIntro, b.InnerW);
+            b.CustomRow(Ui.P(10) + introH + Ui.P(8), (top, ix, iw) =>
+            {
+                b.Label(intro, 11.5f, false, t.Text3, ix, top + Ui.P(10), iw, introH, ContentAlignment.TopLeft);
+            });
+
+            string snippet = McpConfigSnippet();
+            var fMono = Ui.Mono(11f);
+            int codeTextH = Builder.WrapHeight(snippet, fMono, b.InnerW - Ui.P(24));
+            int codeH = codeTextH + Ui.P(20);
+            b.CustomRow(Ui.P(10) + codeH + Ui.P(10), (top, ix, iw) =>
+            {
+                var code = new CodeBlock
+                {
+                    Text = snippet,
+                    BoxBack = t.Dark ? Ui.Blend(t.Surface, t.Bg, 0.45f) : t.SurfaceHi,
+                    BoxBorder = t.Border,
+                    TextColor = t.Text
+                };
+                code.SetBounds(ix, top + Ui.P(10), iw, codeH);
+                b.Cont.Controls.Add(code);
+            });
+
+            int btnW = Math.Min(Math.Max(Ui.P(200), Builder.TextWidth("Скопировать конфиг", Ui.Font(12.5f)) + Ui.P(36)), b.InnerW);
+            b.CustomRow(Ui.P(10) + Ui.P(34) + Ui.P(10), (top, ix, iw) =>
+            {
+                var btn = new ButtonEx { Text = "Скопировать конфиг", TextSize = 12.5f, Primary = true };
+                btn.SetBounds(ix, top + Ui.P(10), btnW, Ui.P(34));
+                btn.Click += (s2, e2) =>
+                {
+                    try
+                    {
+                        Clipboard.SetText(snippet);
+                        _main.Toast("Конфиг MCP скопирован в буфер обмена");
+                    }
+                    catch { _main.Toast("Не удалось скопировать конфиг"); }
+                };
+                b.Cont.Controls.Add(btn);
+            });
+        }
+
+        private static string JsonEsc(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+        private static string FindNodeExe()
+        {
+            try
+            {
+                string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (var raw in path.Split(Path.PathSeparator))
+                {
+                    string dir = raw.Trim().Trim('"');
+                    if (dir.Length == 0) continue;
+                    try
+                    {
+                        string exe = Path.Combine(dir, "node.exe");
+                        if (File.Exists(exe)) return exe;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return "node";
+        }
+
+        private static string FindMcpScript()
+        {
+            try
+            {
+                string root = Settings.PortableRoot ?? "";
+                string installed = Path.Combine(root, "mcp", "mcp-server.mjs");
+                if (File.Exists(installed)) return installed;
+                // Dev/dist layout: <repo>\dist\Ultra\Ultra.exe → <repo>\tools\mcp-server.mjs
+                string repo = Path.GetFullPath(Path.Combine(root, "..", "..", "tools", "mcp-server.mjs"));
+                if (File.Exists(repo)) return repo;
+                return installed;
+            }
+            catch { return "mcp-server.mjs"; }
+        }
+
+        private static string McpConfigSnippet()
+        {
+            string node = FindNodeExe();
+            string script = FindMcpScript();
+            var sb = new StringBuilder();
+            sb.Append("\"ultra\": {\n");
+            sb.Append("  \"type\": \"local\",\n");
+            sb.Append("  \"command\": [\n");
+            sb.Append("    \"").Append(JsonEsc(node)).Append("\",\n");
+            sb.Append("    \"").Append(JsonEsc(script)).Append("\"\n");
+            sb.Append("  ],\n");
+            sb.Append("  \"enabled\": true\n");
+            sb.Append("}");
+            return sb.ToString();
         }
 
         // ================= Tab: Обновления Ultra =================

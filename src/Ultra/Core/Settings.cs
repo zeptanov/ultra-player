@@ -42,6 +42,7 @@ namespace Ultra.Core
         public bool AutoCheckUpdates = true;   // check GitHub Releases for a new Ultra version on launch
         public string UpdateLastCheck = "";     // UTC timestamp of the last update check
         public bool McpServer = true;           // local control channel (named pipe) for MCP clients (Multitool, OpenCode)
+        public bool LogVolume = false;          // logarithmic volume taper (slider position & step keys)
 
         // Runtime-only
         [ScriptIgnore] public bool Portable;
@@ -162,6 +163,7 @@ namespace Ultra.Core
             if (d.TryGetValue("AutoCheckUpdates", out v) && BoolVal(v) is bool acu) s.AutoCheckUpdates = acu;
             if (d.TryGetValue("UpdateLastCheck", out v) && v is string ulc) s.UpdateLastCheck = ulc;
             if (d.TryGetValue("McpServer", out v) && BoolVal(v) is bool mcp) s.McpServer = mcp;
+            if (d.TryGetValue("LogVolume", out v) && BoolVal(v) is bool lv) s.LogVolume = lv;
         }
 
         public string SettingsPath => Path.Combine(DataDir, "settings.json");
@@ -184,7 +186,7 @@ namespace Ultra.Core
                     ["LastUrl"] = LastUrl, ["LastFile"] = LastFile, ["Quality"] = Quality,
                     ["RegisterFiles"] = RegisterFiles, ["CloseToHome"] = CloseToHome, ["MinimizeToTray"] = MinimizeToTray,
                     ["AutoPlayNext"] = AutoPlayNext, ["AspectLock"] = AspectLock, ["AutoCheckUpdates"] = AutoCheckUpdates, ["UpdateLastCheck"] = UpdateLastCheck,
-                    ["McpServer"] = McpServer,
+                    ["McpServer"] = McpServer, ["LogVolume"] = LogVolume,
                 };
                 AtomicWrite(SettingsPath, ser.Serialize(d));
             }
@@ -206,6 +208,7 @@ namespace Ultra.Core
             AspectLock = def.AspectLock;
             AutoCheckUpdates = def.AutoCheckUpdates;
             McpServer = def.McpServer;
+            LogVolume = def.LogVolume;
         }
 
         /// <summary>Application version as shown in UI (single source of truth).</summary>

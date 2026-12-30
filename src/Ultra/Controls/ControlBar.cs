@@ -42,6 +42,10 @@ namespace Ultra.Controls
             Seek.ValueChangedWhileDragging += v => _main.ActSeekDrag(v);
             Seek.ValueCommitted += v => _main.ActSeekCommit(v);
             VolumeSlider = new Slider { Max = 130, Value = 100, Height = Ui.P(18), DarkSurface = true, ThumbRadius = Ui.Pf(5), TrackHeight = Ui.Pf(3), ShowThumb = false, TabStop = true, TooltipText = "Громкость" };
+            // Value stays the mpv volume (0..130); the curve only changes how a track position maps
+            // to it, so the volume itself is never distorted — just the taper of the slider.
+            VolumeSlider.ValueToPosFunc = v => _main.S.LogVolume ? VolumeCurve.VolumeToPosition(v) : (VolumeSlider.Max > 0 ? Math.Max(0, Math.Min(1, v / VolumeSlider.Max)) : 0);
+            VolumeSlider.PosToValueFunc = f => _main.S.LogVolume ? VolumeCurve.PositionToVolume(f) : Math.Max(0, Math.Min(VolumeSlider.Max, f * VolumeSlider.Max));
             VolumeSlider.ValueChangedWhileDragging += v => _main.ActSetVolume(v, false);
             VolumeSlider.ValueCommitted += v => _main.ActSetVolume(v, true);
 

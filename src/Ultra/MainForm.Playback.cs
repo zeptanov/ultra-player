@@ -698,7 +698,13 @@ namespace Ultra.Controls
         public void ActVolumeStep(double delta, bool showToast)
         {
             if (!_ready) return;
-            ActSetVolume(Player.Volume + delta, true);
+            if (S.LogVolume)
+            {
+                // delta is a ±5 percent-of-range step: in logarithmic mode it moves the track
+                // position by delta/130, so the perceived change is even across the range.
+                ActSetVolume(VolumeCurve.Step(Player.Volume, delta / VolumeCurve.Max), true);
+            }
+            else ActSetVolume(Player.Volume + delta, true);
         }
 
         public void ActToggleMute()
