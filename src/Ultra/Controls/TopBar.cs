@@ -18,6 +18,13 @@ namespace Ultra.Controls
         private RectangleF _homeR, _gearR, _pinR;
         private int _hot = -1; // 1 min, 2 max, 3 close, 4 light theme, 5 dark theme, 6 home, 7 pin (always on top), 8 settings
 
+        // Theme capsule thumb animation: slides the selected pill between sun and moon.
+        // Only the tiny capsule rect is invalidated for ~170 ms, and LiteMode skips it entirely.
+        private readonly System.Windows.Forms.Timer _themeAnim;
+        private DateTime _themeAnimStart;
+        private float _themeAnimFrom, _themeAnimPos, _themeTarget;
+        private const int ThemeAnimMs = 170;
+
         private bool HomeVisible => _main != null && _main.ShowHomeButton;
 
         public TopBar(MainForm main)
@@ -25,6 +32,78 @@ namespace Ultra.Controls
             _main = main;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             TabStop = false;
+            _themeAnimPos = _themeTarget = Theme.Current != null && Theme.Current.Dark ? 1f : 0f;
+            _themeAnim = new System.Windows.Forms.Timer { Interval = 15 };
+            _themeAnim.Tick += (s, e) => TickThemeAnim();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { _themeAnim.Stop(); _themeAnim.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
+        }
+
+        /// <summary>Starts (or redirects) the slide animation of the theme capsule thumb.</summary>
+        public void AnimateTheme(bool dark)
+        {
+            if (_themeAnim == null) return;
+            if (!_themeAnim.Enabled) _themeAnimPos = Theme.Current != null && Theme.Current.Dark ? 1f : 0f;
+            StartThemeAnim(dark);
+        }
+
+        private void StartThemeAnim(bool dark)
+        {
+            float target = dark ? 1f : 0f;
+            _themeAnimFrom = _themeAnimPos;
+            _themeTarget = target;
+            _themeAnimStart = DateTime.UtcNow;
+            if (_main.AnimationsEnabled && Math.Abs(_themeAnimFrom - target) > 0.01f)
+            {
+                if (!_themeAnim.Enabled) _themeAnim.Start();
+            }
+            else
+            {
+                _themeAnim.Stop();
+                _themeAnimPos = target;
+            }
+            InvalidateThemeSwitch();
+        }
+
+        private void TickThemeAnim()
+        {
+            if (_main == null || !_main.AnimationsEnabled || !IsHandleCreated || !Visible)
+            {
+                _themeAnim.Stop();
+                _themeAnimPos = _themeTarget;
+                InvalidateThemeSwitch();
+                return;
+            }
+            double p = (DateTime.UtcNow - _themeAnimStart).TotalMilliseconds / ThemeAnimMs;
+            if (p >= 1.0)
+            {
+                _themeAnim.Stop();
+                _themeAnimPos = _themeTarget;
+            }
+            else
+            {
+                p = Math.Max(0.0, p);
+                double eased = p * p * (3.0 - 2.0 * p);
+                _themeAnimPos = _themeAnimFrom + (_themeTarget - _themeAnimFrom) * (float)eased;
+            }
+            InvalidateThemeSwitch();
+        }
+
+        private void InvalidateThemeSwitch()
+        {
+            if (!IsHandleCreated || Width <= 0) return;
+            float x = _swLightR.Width > 0 ? _swLightR.X - Ui.Pf(4) : 0f;
+            float w = _swLightR.Width > 0 ? (_swDarkR.Right - _swLightR.X) + Ui.Pf(8) : Ui.Pf(76);
+            float h = _swLightR.Height > 0 ? _swLightR.Height + Ui.Pf(8) : Height;
+            float y = _swLightR.Height > 0 ? _swLightR.Y - Ui.Pf(4) : 0f;
+            Invalidate(Rectangle.Round(new RectangleF(x, y, w, h)));
         }
 
         private new void Layout()
@@ -97,15 +176,15 @@ namespace Ultra.Controls
                 TipWindow.HideTip();
                 var t = Theme.Current;
                 bool strofy = t != null && t.Strofy;
+                bool dark = t != null && t.Dark;
                 if (h == 1) TipWindow.ShowAt("Свернуть", RectangleToScreen(Rectangle.Round(_minR)), false);
                 else if (h == 2) TipWindow.ShowAt(_main.WindowState == FormWindowState.Maximized ? "Восстановить" : "Развернуть", RectangleToScreen(Rectangle.Round(_maxR)), false);
                 else if (h == 3) TipWindow.ShowAt("Закрыть", RectangleToScreen(Rectangle.Round(_closeR)), false);
-                else if (h == 4) TipWindow.ShowAt("Светлая тема", RectangleToScreen(Rectangle.Round(_swLightR)), false);
-                else if (h == 5) TipWindow.ShowAt("Тёмная тема", RectangleToScreen(Rectangle.Round(_swDarkR)), false);
+                else if (h == 4 || h == 5) TipWindow.ShowAt(dark ? "Переключить на светлую" : "Переключить на тёмную", RectangleToScreen(Rectangle.Round(h == 4 ? _swLightR : _swDarkR)), false);
                 else if (h == 6) TipWindow.ShowAt(_main.IsHomeActive ? "Вы на главной" : "На главную", RectangleToScreen(Rectangle.Round(_homeR)), false);
-                else if (h == 8) TipWindow.ShowAt("Настройки (Ctrl+,)", RectangleToScreen(Rectangle.Round(_gearR)), false);
+                else if (h == 8) TipWindow.ShowAt(_main.SettingsVisible ? "Вы в настройках" : "Настройки (Ctrl+,)", RectangleToScreen(Rectangle.Round(_gearR)), false);
                 else if (h == 7) TipWindow.ShowAt(_main.AlwaysOnTop ? "Открепить окно" : "Закрепить поверх всех окон", RectangleToScreen(Rectangle.Round(_pinR)), false);
-                Cursor = ((h == 6 && !_main.IsHomeActive) || h == 7 || h == 8 || (strofy && h >= 4 && h <= 5)) ? Cursors.Hand : Cursors.Default;
+                Cursor = ((h == 6 && !_main.IsHomeActive) || (h == 8 && !_main.SettingsVisible) || h == 7 || (strofy && h >= 4 && h <= 5)) ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
             base.OnMouseMove(e);
@@ -121,14 +200,27 @@ namespace Ultra.Controls
             if (e.Button == MouseButtons.Left)
             {
                 int h = Hit(e.Location);
-                if (h == 4) { _main.SwitchTheme(false); return; }
-                if (h == 5) { _main.SwitchTheme(true); return; }
+                if (h == 4 || h == 5)
+                {
+                    // Any click on the sun/moon capsule toggles: clicking the already active
+                    // side switches to the other theme instead of doing nothing.
+                    _main.SwitchTheme(!(Theme.Current != null && Theme.Current.Dark));
+                    return;
+                }
                 if (h == 6)
                 {
                     TipWindow.HideTip();
-                    if (!_main.IsHomeActive) _main.GoHome();
-                    else if (_main.SettingsVisible) _main.ToggleSettings(false);
-                    else if (_main.PlaylistVisible) _main.TogglePlaylist(false);
+                    if (_main.IsHomeActive)
+                    {
+                        if (_main.PlaylistVisible) _main.TogglePlaylist(false);
+                    }
+                    else if (_main.IsHomeStage)
+                    {
+                        // Home is underneath the settings overlay: closing settings activates home.
+                        if (_main.SettingsVisible) _main.ToggleSettings(false);
+                        if (_main.PlaylistVisible) _main.TogglePlaylist(false);
+                    }
+                    else _main.GoHome();
                     return;
                 }
                 if (h == 8) { TipWindow.HideTip(); _main.ToggleSettings(); return; }
@@ -208,9 +300,17 @@ namespace Ultra.Controls
             float cw = _swDarkR.Right - _swLightR.X + Ui.Pf(4), ch = _swLightR.Height + Ui.Pf(4);
             var outer = new RectangleF(cx0, cy0, cw, ch);
             Ui.StrokeRound(g, t.Border, outer, ch / 2f, 1f);
-            bool dark = t.Dark;
-            DrawSwitchItem(g, _swLightR, Ico.LightMode, !dark, t);
-            DrawSwitchItem(g, _swDarkR, Ico.DarkMode, dark, t);
+            // Animated two-state switch: a single accent thumb slides between sun and moon.
+            float pos = Math.Max(0f, Math.Min(1f, _themeAnimPos));
+            float thumbX = _swLightR.X + (_swDarkR.X - _swLightR.X) * pos;
+            var thumb = new RectangleF(thumbX, _swLightR.Y, _swLightR.Width, _swLightR.Height);
+            Ui.FillRound(g, t.Accent, thumb, thumb.Height / 2f);
+            float lightCov = Math.Max(0f, 1f - pos * 2f);
+            float darkCov = Math.Max(0f, 1f - (1f - pos) * 2f);
+            Color lightBase = _hot == 4 ? t.Text2 : t.Text3;
+            Color darkBase = _hot == 5 ? t.Text2 : t.Text3;
+            Ico.Draw(g, Ico.LightMode, MixColor(lightBase, t.OnAccent, lightCov), _swLightR.X + _swLightR.Width / 2f, _swLightR.Y + _swLightR.Height / 2f, Ui.Pf(14));
+            Ico.Draw(g, Ico.DarkMode, MixColor(darkBase, t.OnAccent, darkCov), _swDarkR.X + _swDarkR.Width / 2f, _swDarkR.Y + _swDarkR.Height / 2f, Ui.Pf(14));
 
             // Home right after the theme capsule, settings gear next to it, pin after the gear
             DrawHomeButton(g, _homeR, t, true);
@@ -229,13 +329,14 @@ namespace Ultra.Controls
             DrawTraffic(g, _closeR, 3, Color.FromArgb(0xFF, 0x5F, 0x57), Color.FromArgb(0xE0, 0x44, 0x3E), Color.FromArgb(0xCC, 0x4A, 0x0F, 0x0C), Ico.Close);
         }
 
-        private void DrawSwitchItem(Graphics g, RectangleF r, string glyph, bool active, Theme t)
+        private static Color MixColor(Color a, Color b, float k)
         {
-            bool hot = _hot == (active ? (t.Dark ? 5 : 4) : (t.Dark ? 4 : 5));
-            if (active) Ui.FillRound(g, t.Accent, r, r.Height / 2f);
-            else if (hot) Ui.FillRound(g, t.SurfaceHi, r, r.Height / 2f);
-            Color fg = active ? t.OnAccent : (hot ? t.Text2 : t.Text3);
-            Ico.Draw(g, glyph, fg, r.X + r.Width / 2f, r.Y + r.Height / 2f, Ui.Pf(14));
+            k = Math.Max(0f, Math.Min(1f, k));
+            return Color.FromArgb(
+                (int)(a.A + (b.A - a.A) * k),
+                (int)(a.R + (b.R - a.R) * k),
+                (int)(a.G + (b.G - a.G) * k),
+                (int)(a.B + (b.B - a.B) * k));
         }
 
         /// <summary>«Домой» — always visible; highlighted (inactive) while the home screen is active.</summary>
@@ -253,10 +354,12 @@ namespace Ultra.Controls
         /// <summary>Settings gear next to the home button (always visible, in the player and on home).</summary>
         private void DrawSettingsButton(Graphics g, RectangleF r, Theme t, bool strofy)
         {
-            bool hot = _hot == 8;
+            bool active = _main != null && _main.SettingsVisible;
+            bool hot = _hot == 8 && !active;
             float rad = strofy ? Ui.Pf(8) : r.Height / 2f;
-            if (hot) Ui.FillRound(g, strofy ? t.SurfaceHi : t.ControlBtnHover, r, rad);
-            Color fg = hot ? (strofy ? t.Text : t.TitleBarText) : (strofy ? t.Text2 : t.TitleBarText2);
+            if (active) Ui.FillRound(g, t.Accent, r, rad);
+            else if (hot) Ui.FillRound(g, strofy ? t.SurfaceHi : t.ControlBtnHover, r, rad);
+            Color fg = active ? t.OnAccent : (hot ? (strofy ? t.Text : t.TitleBarText) : (strofy ? t.Text2 : t.TitleBarText2));
             Ico.Draw(g, Ico.Settings, fg, r.X + r.Width / 2f, r.Y + r.Height / 2f, Ui.Pf(16));
         }
 

@@ -94,10 +94,12 @@ namespace Ultra.Controls
         public Settings S => Settings.Current;
         public bool IsFullscreen => _fullscreen;
         public bool IsCompactMode => _compactMode;
-        /// <summary>The title-bar home button is always shown (inactive/selected on the home screen).</summary>
+        /// <summary>The title-bar home button is always shown (active on the home screen, inactive when settings are open).</summary>
         public bool ShowHomeButton => true;
-        /// <summary>True while the home screen is the active stage (home button shown as current/inactive).</summary>
-        public bool IsHomeActive => _showHome || _current == null;
+        /// <summary>True while the home stage is behind the overlays (ignores the settings overlay).</summary>
+        public bool IsHomeStage => _showHome || _current == null;
+        /// <summary>Home and settings behave like two tabs: only one of them is highlighted at a time.</summary>
+        public bool IsHomeActive => IsHomeStage && !_settingsVisible;
         /// <summary>Окно закреплено поверх всех окон (кнопка-булавка в верхней панели).</summary>
         public bool AlwaysOnTop => TopMost;
         public bool PlaylistVisible => _playlistVisible;
@@ -241,9 +243,13 @@ namespace Ultra.Controls
         {
             string want = dark ? "dark" : "light";
             if (S.Theme == want) return;
+            _topBar?.AnimateTheme(dark);
             S.Theme = want;
             OnSettingsChanged();
         }
+
+        /// <summary>Two-state theme switch: any click on the sun/moon capsule flips the theme.</summary>
+        public void ToggleTheme() => SwitchTheme(!(Theme.Current != null && Theme.Current.Dark));
 
         public void ApplyAppearance()
         {

@@ -294,8 +294,7 @@ namespace Ultra.Controls
                 });
             b.Choice("Тема", "Тёмное или светлое оформление", new[] { "Тёмная", "Светлая" }, s.Theme == "light" ? 1 : 0, i =>
             {
-                s.Theme = i == 1 ? "light" : "dark";
-                _main.OnSettingsChanged();
+                _main.SwitchTheme(i != 1);
                 Rebuild();
             });
             if (!t.Strofy)
