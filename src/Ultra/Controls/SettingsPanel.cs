@@ -310,7 +310,43 @@ namespace Ultra.Controls
                 _main.OnSettingsChanged();
                 Rebuild();
             });
+
+            b.Section("Панель управления");
+            int opacityRowH = Ui.P(10) + Ui.P(21) + Ui.P(2) + Ui.P(28) + Ui.P(8);
+            b.CustomRow(opacityRowH, (top, ix, iw) =>
+            {
+                b.Label("Прозрачность панели управления", 13.5f, false, t.Text, ix, top + Ui.P(10), Math.Max(Ui.P(100), iw - Ui.P(90)), Ui.P(21));
+                var valLbl = b.Label(TransparencyText(s.OverlayOpacity), 12f, true, t.Text2, ix + iw - Ui.P(90), top + Ui.P(10), Ui.P(90), Ui.P(21), ContentAlignment.MiddleRight);
+                var sl = new Slider
+                {
+                    Max = 80,
+                    Value = Math.Max(0, Math.Min(80, 100 - s.OverlayOpacity)),
+                    TrackHeight = Ui.Pf(4),
+                    ThumbRadius = Ui.Pf(6),
+                    Height = Ui.P(28),
+                    OpaqueBack = b.CardBg,
+                    TooltipText = "Прозрачность панели управления",
+                    TabStop = true
+                };
+                Func<double, int> snap = v => Math.Max(0, Math.Min(80, (int)(Math.Round(v / 5.0) * 5)));
+                sl.ValueChangedWhileDragging += v => valLbl.Text = snap(v) + " %";
+                sl.ValueCommitted += v =>
+                {
+                    int tr = snap(v);
+                    sl.SetValue(tr);
+                    valLbl.Text = tr + " %";
+                    int op = 100 - tr;
+                    if (s.OverlayOpacity == op) return;
+                    s.OverlayOpacity = op;
+                    _main.OnSettingsChanged();
+                };
+                int sliderW = Math.Max(Ui.P(140), Math.Min(iw, Ui.P(440)));
+                sl.SetBounds(ix, top + Ui.P(10) + Ui.P(21) + Ui.P(2), sliderW, Ui.P(28));
+                b.Cont.Controls.Add(sl);
+            });
         }
+
+        private static string TransparencyText(int opacity) => Math.Max(0, 100 - opacity) + " %";
 
         // ================= Tab: Воспроизведение =================
         private void BuildPlayback(Settings s, Theme t, Builder b)
@@ -334,6 +370,30 @@ namespace Ultra.Controls
             b.Section("Просмотр");
             b.Toggle("Запоминать позицию просмотра", "Продолжать с места остановки", s.RememberPosition, v => { s.RememberPosition = v; _main.OnSettingsChanged(); });
             b.Toggle("Файлы из папки — в очередь", "Следующие серии и треки запускаются автоматически", s.AutoQueueFolder, v => { s.AutoQueueFolder = v; _main.OnSettingsChanged(); });
+
+            b.Section("Перемотка");
+            string[] stepLabels = { "5 с", "10 с", "15 с", "30 с", "60 с" };
+            int[] stepVals = { 5, 10, 15, 30, 60 };
+            int StepIndex(int sec)
+            {
+                int best = 0, bestDiff = int.MaxValue;
+                for (int i = 0; i < stepVals.Length; i++)
+                {
+                    int d = Math.Abs(stepVals[i] - sec);
+                    if (d < bestDiff) { bestDiff = d; best = i; }
+                }
+                return best;
+            }
+            b.Choice("Шаг перемотки назад", "Кнопка перемотки назад и клавиша ← (Shift — 2 с)", stepLabels, StepIndex(s.SeekStepBack), i =>
+            {
+                s.SeekStepBack = stepVals[i];
+                _main.OnSettingsChanged();
+            }, Ui.P(300));
+            b.Choice("Шаг перемотки вперёд", "Кнопка перемотки вперёд и клавиша → (Shift — 2 с)", stepLabels, StepIndex(s.SeekStepFwd), i =>
+            {
+                s.SeekStepFwd = stepVals[i];
+                _main.OnSettingsChanged();
+            }, Ui.P(300));
         }
 
         // ================= Tab: Субтитры =================
@@ -509,6 +569,24 @@ namespace Ultra.Controls
             b.Section("Поведение окна");
             b.Toggle("Закрывать в два клика", "Первый клик по × возвращает на главную, повторный — закрывает плеер", s.CloseToHome, v => { s.CloseToHome = v; _main.OnSettingsChanged(); });
             b.Toggle("Оставлять в трее", "При закрытии Ultra остаётся работать в трее — клик по значку мгновенно возвращает окно", s.MinimizeToTray, v => { s.MinimizeToTray = v; _main.OnSettingsChanged(); });
+
+            b.Section("Запуск");
+            b.Toggle("Запускать вместе с Windows", "Автозагрузка для текущего пользователя — без прав администратора", s.AutoStart, v =>
+            {
+                s.AutoStart = v;
+                try { AutoStart.Set(v); }
+                catch (Exception ex)
+                {
+                    s.AutoStart = AutoStart.IsEnabled();
+                    _main.Toast("Не удалось изменить автозагрузку: " + ex.Message, 3200, true);
+                }
+                _main.OnSettingsChanged();
+            });
+            b.Toggle("Запускать свёрнутым в трей", "При запуске без файла окно не показывается — Ultra ждёт в трее", s.StartMinimized, v =>
+            {
+                s.StartMinimized = v;
+                _main.OnSettingsChanged();
+            });
 
             b.Section("Приложение по умолчанию");
             string intro = "Ultra может открывать видео и аудио прямо из Проводника. Windows разрешает смену приложения по умолчанию только с вашего подтверждения.";
@@ -809,6 +887,7 @@ namespace Ultra.Controls
             DangerRow(b, t, _armReset, "Сбросить настройки", "Вернуть все параметры к значениям по умолчанию", () =>
             {
                 s.ResetDefaults();
+                AutoStart.Apply(false);
                 _main.OnSettingsChanged();
                 Rebuild();
                 _main.Toast("Настройки сброшены");

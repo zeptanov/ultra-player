@@ -580,7 +580,7 @@ namespace Ultra.Controls
                 foreach (var a in args)
                 {
                     if (string.IsNullOrWhiteSpace(a)) continue;
-                    if (a == "--compact") continue;
+                    if (a == "--compact" || a == "--minimized") continue;
                     if (_compactVisible) ExitCompact();
                     if (IsUrl(a)) OpenUrl(a, null);
                     else if (Directory.Exists(a)) OpenFolder(a);

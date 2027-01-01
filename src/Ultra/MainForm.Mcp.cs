@@ -199,6 +199,45 @@ namespace Ultra.Controls
                     return new Dictionary<string, object> { { "saved", true }, { "dir", dir } };
                 }
 
+                case "transcribe":
+                {
+                    string path = ArgStr(args, "path");
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        path = path.Trim().Trim('"');
+                        if (!TinyAsr.IsLocalSource(path)) throw new ArgumentException("Local media file not found: " + path);
+                        try { path = Path.GetFullPath(path); } catch { }
+                    }
+                    else
+                    {
+                        if (_current == null || _current.IsOnline || string.IsNullOrEmpty(_current.Source) || !TinyAsr.IsLocalSource(_current.Source))
+                            throw new InvalidOperationException("No local media is open; pass path (a local video or audio file)");
+                        path = Path.GetFullPath(_current.Source);
+                    }
+                    if (_transcribeJob != null) throw new InvalidOperationException("A transcription job is already running: " + _transcribeJob.SourceName);
+                    if (!TinyAsr.IsAvailable) throw new InvalidOperationException("Speech recognition component (tinyasr.dll) is not available");
+                    string lang = ArgStr(args, "lang") ?? ArgStr(args, "language");
+                    if (string.IsNullOrWhiteSpace(lang)) lang = "auto";
+                    bool paragraphs = ArgBool(args, "paragraphs") ?? (S != null ? S.TranscribePara : true);
+                    var job = StartTranscribeJob(path, lang.Trim(), paragraphs);
+                    if (job == null) throw new InvalidOperationException("A transcription job is already running");
+                    return McpTranscribeStatus();
+                }
+
+                case "transcribe_status":
+                    return McpTranscribeStatus();
+
+                case "transcribe_cancel":
+                {
+                    var job = _transcribeJob;
+                    bool was = job != null;
+                    if (job != null) job.Cancel();
+                    var st = McpTranscribeStatus();
+                    st["cancel_requested"] = was;
+                    if (job != null && job.Cancelled) st["cancelled"] = true;
+                    return st;
+                }
+
                 default:
                     throw new ArgumentException("Unknown command: " + cmd);
             }
@@ -253,6 +292,15 @@ namespace Ultra.Controls
                 res["is_online"] = cur.IsOnline;
                 res["is_audio"] = _audioMode;
             }
+            var tj = _transcribeJob;
+            res["transcribing"] = tj != null;
+            if (tj != null)
+            {
+                res["transcribe_source"] = tj.SourcePath ?? "";
+                res["transcribe_percent"] = tj.Percent;
+                res["transcribe_stage"] = tj.Stage ?? "";
+                res["transcribe_words"] = tj.Words;
+            }
             var p = Player;
             if (_ready && p != null)
             {
@@ -266,6 +314,43 @@ namespace Ultra.Controls
                 res["muted"] = p.Muted;
                 res["speed"] = Math.Round(p.Speed, 2);
                 res["has_video"] = p.HasVideo;
+            }
+            return res;
+        }
+
+        private Dictionary<string, object> McpTranscribeStatus()
+        {
+            var j = _transcribeJob ?? _lastTranscribeJob;
+            if (j == null)
+                return new Dictionary<string, object> { { "running", false }, { "state", "idle" } };
+            bool running = _transcribeJob == j && j.Running && !j.Cancelled && string.IsNullOrEmpty(j.Error) && j.Result == null;
+            bool cancelling = running && (j.CancelRequested || j.Cts.IsCancellationRequested);
+            string state = running ? (cancelling ? "cancelling" : "running")
+                         : j.Cancelled ? "cancelled" : !string.IsNullOrEmpty(j.Error) ? "error" : j.Result != null ? "done" : "cancelled";
+            var res = new Dictionary<string, object>
+            {
+                { "running", running },
+                { "state", state },
+                { "source", j.SourcePath ?? "" },
+                { "language", j.Language ?? "auto" },
+                { "paragraphs", j.Paragraphs },
+                { "stage", j.Stage ?? "" },
+                { "detail", j.Detail ?? "" },
+                { "percent", j.Percent },
+                { "words", j.Words },
+                { "preview", j.PreviewText ?? "" },
+                { "elapsed", Math.Round(j.Elapsed.TotalSeconds, 1) },
+            };
+            if (!string.IsNullOrEmpty(j.Error)) res["error"] = j.Error;
+            if (j.Cancelled) res["cancelled"] = true;
+            if (j.Result != null)
+            {
+                res["srt_path"] = j.Result.SrtPath ?? "";
+                res["txt_path"] = j.Result.TxtPath ?? "";
+                res["word_count"] = j.Result.WordCount;
+                res["detected_language"] = j.Result.Language ?? "";
+                res["auto_detected"] = j.Result.AutoDetected;
+                res["text"] = j.Result.PlainText ?? "";
             }
             return res;
         }

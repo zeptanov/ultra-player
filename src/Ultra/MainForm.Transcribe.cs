@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Ultra.Core;
@@ -10,7 +11,15 @@ namespace Ultra.Controls
     internal sealed partial class MainForm
     {
         private TranscribeJob _transcribeJob;
+        private TranscribeJob _lastTranscribeJob; // most recent finished job (error/cancel/result for MCP status)
         private TranscribeDialog _transcribeDialog;
+
+        // Live subtitle preview while recognition is still running (partial SRT written into the cache
+        // and selected in mpv, so the text appears in sync with playback as words are recognized).
+        private string _liveSubPath, _liveSubSource;
+        private int _liveSubWords = -1;
+        private DateTime _liveSubWriteAt = DateTime.MinValue;
+        private const int LiveSubIntervalMs = 450;
 
         /// <summary>Background transcription currently running (null when idle).</summary>
         public TranscribeJob RunningTranscribeJob => _transcribeJob;
@@ -98,6 +107,7 @@ namespace Ultra.Controls
             if (_transcribeJob != null) return null;
             var job = new TranscribeJob(source, lang, paragraphs);
             _transcribeJob = job;
+            _lastTranscribeJob = null;
             var ct = job.Cts.Token;
             Task.Run(() =>
             {
@@ -111,10 +121,13 @@ namespace Ultra.Controls
                             job.Percent = p.Percent;
                             if (!string.IsNullOrEmpty(p.PreviewText)) job.PreviewText = p.PreviewText;
                             job.Words = p.Words;
+                            if (p.WordList != null) job.WordList = p.WordList;
                             PostToUi(() =>
                             {
-                                if (_transcribeJob == job && _transcribeDialog != null && !_transcribeDialog.IsDisposed)
+                                if (_transcribeJob != job) return;
+                                if (_transcribeDialog != null && !_transcribeDialog.IsDisposed)
                                     _transcribeDialog.OnJobProgress(job);
+                                UpdateLiveTranscribeSubs(job);
                             });
                         }, ct);
                     job.Result = res;
@@ -147,20 +160,118 @@ namespace Ultra.Controls
         private void FinishTranscribeJob(TranscribeJob job)
         {
             if (_transcribeJob == job) _transcribeJob = null;
+            _lastTranscribeJob = job;
             bool dialogOpen = _transcribeDialog != null && !_transcribeDialog.IsDisposed && _transcribeDialog.BoundJob == job;
             if (dialogOpen) _transcribeDialog.OnJobFinished(job);
             if (job.Cancelled)
             {
+                ClearLiveTranscribeSubs();
                 if (!dialogOpen) Toast("Распознавание отменено", 2200, true);
                 return;
             }
             if (!string.IsNullOrEmpty(job.Error))
             {
+                ClearLiveTranscribeSubs();
                 if (!dialogOpen) Toast("Не удалось распознать речь: " + Shorten(job.Error, 160), 3800, true);
                 return;
             }
             // The window shows the result itself; only a background finish (window closed) needs a quiet toast.
             OnTranscribeCompleted(job.Result, !dialogOpen);
+        }
+
+        private static bool SameLocalFile(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Publishes the words recognized so far as a partial SRT and keeps it loaded in mpv for the
+        /// currently playing file. Throttled: rebuilds at most every LiveSubIntervalMs unless forced.
+        /// </summary>
+        private void UpdateLiveTranscribeSubs(TranscribeJob job, bool force = false)
+        {
+            if (job == null || !_ready || Player == null) return;
+            bool same = _current != null && !_current.IsOnline && SameLocalFile(_current.Source, job.SourcePath);
+            if (!same)
+            {
+                if (_liveSubSource != null) ClearLiveTranscribeSubs();
+                return;
+            }
+            var words = job.WordList;
+            if (words == null || words.Count == 0) return;
+            if (!string.Equals(_liveSubSource, job.SourcePath, StringComparison.OrdinalIgnoreCase))
+            {
+                ClearLiveTranscribeSubs();
+                _liveSubSource = job.SourcePath;
+            }
+            if (!force && words.Count == _liveSubWords) return;
+            DateTime now = DateTime.UtcNow;
+            if (!force && _liveSubPath != null && (now - _liveSubWriteAt).TotalMilliseconds < LiveSubIntervalMs) return;
+            try
+            {
+                var segs = TinyAsr.BuildCues(words);
+                if (segs.Count == 0) return;
+                string srt = TinyAsr.BuildSrt(segs);
+                Directory.CreateDirectory(TinyAsr.CacheDir);
+                string path = Path.Combine(TinyAsr.CacheDir, TinyAsr.CacheKey(job.SourcePath) + ".live.srt");
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, srt, new UTF8Encoding(true));
+                if (File.Exists(path))
+                {
+                    try { File.Replace(tmp, path, null, true); }
+                    catch
+                    {
+                        try { File.Delete(path); } catch { }
+                        File.Move(tmp, path);
+                    }
+                }
+                else File.Move(tmp, path);
+                bool first = !string.Equals(_liveSubPath, path, StringComparison.OrdinalIgnoreCase);
+                _liveSubPath = path;
+                _liveSubWriteAt = now;
+                _liveSubWords = words.Count;
+                if (first) Player.LoadSubtitle(path, true);
+                else Player.ReloadSubtitles();
+                _videoBar.RefreshButtons();
+            }
+            catch { }
+        }
+
+        /// <summary>Deletes the temporary partial SRT written for <paramref name="source"/> (never touches mpv).</summary>
+        private static void DeleteLiveSubFile(string source)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(source)) return;
+                string f = Path.Combine(TinyAsr.CacheDir, TinyAsr.CacheKey(source) + ".live.srt");
+                if (File.Exists(f)) File.Delete(f);
+            }
+            catch { }
+        }
+
+        /// <summary>Removes the partial live subtitle from mpv (only when it is the track selected for the
+        /// current file) and deletes its temporary SRT.</summary>
+        private void ClearLiveTranscribeSubs()
+        {
+            try
+            {
+                if (_liveSubPath != null && _liveSubSource != null && _ready && Player != null &&
+                    _current != null && !_current.IsOnline && SameLocalFile(_current.Source, _liveSubSource))
+                {
+                    // Only touch the selected track when it is our own partial file: the user may have
+                    // switched to another subtitle track while recognition was running.
+                    string sel = Player.SelectedSubtitleFile();
+                    if (string.IsNullOrEmpty(sel) || SameLocalFile(sel, _liveSubPath)) Player.RemoveSubtitle();
+                }
+            }
+            catch { }
+            DeleteLiveSubFile(_liveSubSource);
+            _liveSubPath = null;
+            _liveSubSource = null;
+            _liveSubWords = -1;
+            _liveSubWriteAt = DateTime.MinValue;
         }
 
         private static string Shorten(string s, int max)
@@ -172,6 +283,7 @@ namespace Ultra.Controls
         /// <summary>Called on the UI thread when a fresh transcript has been written to the cache.</summary>
         private void OnTranscribeCompleted(TranscribeResult res, bool notify = true)
         {
+            ClearLiveTranscribeSubs();
             if (res == null) return;
             try
             {

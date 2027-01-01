@@ -746,8 +746,8 @@ namespace Ultra.Controls
                 case Keys.K: TogglePlayPause(); return true;
                 case Keys.F:
                 case Keys.Enter: ActFullscreenToggle(); return true;
-                case Keys.Left: ActSeekRel(shift ? -2 : -10); return true;
-                case Keys.Right: ActSeekRel(shift ? 2 : 10); return true;
+                case Keys.Left: ActSeekRel(shift ? -2 : -(S != null ? S.SeekStepBack : 10)); return true;
+                case Keys.Right: ActSeekRel(shift ? 2 : (S != null ? S.SeekStepFwd : 10)); return true;
                 case Keys.Up: ActVolumeStep(5, true); return true;
                 case Keys.Down: ActVolumeStep(-5, true); return true;
                 case Keys.M: ActToggleMute(); Toast(Player.Muted ? "Звук выключен" : "Звук включён", 1200, true); return true;
