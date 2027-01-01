@@ -127,12 +127,8 @@ namespace Ultra.Core
                     m.Option("osd-bar", "no");
                     m.Option("sub-font", string.IsNullOrEmpty(Settings.Current.SubFont) ? "Segoe UI" : Settings.Current.SubFont);
                     m.Option("sub-font-size", SubSizePx(Settings.Current.SubSize));
-                    m.Option("sub-border-size", "2.2");
-                    m.Option("sub-shadow-offset", "1");
                     m.Option("sub-color", SubColorValue(Settings.Current.SubColor));
-                    m.Option("sub-border-color", "#CC000000");
-                    m.Option("sub-shadow-color", "#88000000");
-                    m.Option("sub-border-style", SubStyleValue(Settings.Current.SubStyle));
+                    ApplySubStyleOptions((name, value) => m.Option(name, value), Settings.Current.SubStyle);
                     m.Option("sub-pos", SubPosValue(Settings.Current.SubPos));
                     m.Option("sub-delay", Settings.Current.SubDelay.ToString("0.0#", CultureInfo.InvariantCulture));
                     m.Option("sub-auto", Settings.Current.AutoSubs ? "fuzzy" : "no");
@@ -193,15 +189,46 @@ namespace Ultra.Core
 
         private static string SubSizePx(string size) => size == "huge" ? "78" : size == "large" ? "62" : size == "small" ? "34" : "46";
 
-        private static string SubStyleValue(string style)
+        /// <summary>
+        /// Maps the four Ultra subtitle styles onto the options mpv actually supports. mpv only
+        /// accepts outline-and-shadow / opaque-box / background-box for sub-border-style; the old
+        /// code passed "outline"/"shadow"/"none" verbatim, which mpv rejected, so switching away
+        /// from the default style looked like it only took effect after a restart (when mpv fell
+        /// back to its default outline-and-shadow). Outline/shadow/none are therefore composed
+        /// from outline-and-shadow with transparent border or shadow colours.
+        /// </summary>
+        private static void ApplySubStyleOptions(Action<string, string> set, string style)
         {
             switch (style)
             {
                 case "outline":
+                    set("sub-border-style", "outline-and-shadow");
+                    set("sub-border-size", "2.2");
+                    set("sub-border-color", "#CC000000");
+                    set("sub-shadow-offset", "0");
+                    set("sub-shadow-color", "#00000000");
+                    break;
                 case "shadow":
+                    set("sub-border-style", "outline-and-shadow");
+                    set("sub-border-size", "2.2");
+                    set("sub-border-color", "#00000000");
+                    set("sub-shadow-offset", "1");
+                    set("sub-shadow-color", "#AA000000");
+                    break;
                 case "none":
-                case "background-box": return style;
-                default: return "background-box";
+                    set("sub-border-style", "outline-and-shadow");
+                    set("sub-border-size", "2.2");
+                    set("sub-border-color", "#00000000");
+                    set("sub-shadow-offset", "0");
+                    set("sub-shadow-color", "#00000000");
+                    break;
+                default: // background-box
+                    set("sub-border-style", "background-box");
+                    set("sub-border-size", "2.2");
+                    set("sub-border-color", "#CC000000");
+                    set("sub-shadow-offset", "1");
+                    set("sub-shadow-color", "#88000000");
+                    break;
             }
         }
 
@@ -667,6 +694,49 @@ namespace Ultra.Core
             Mpv.Command("sub-add", path, select ? "select" : "auto");
         }
 
+        /// <summary>Adds an external subtitle, selects it and returns its mpv track id (-1 on failure).</summary>
+        public int LoadSubtitleSelect(string path)
+        {
+            if (!Ready) return -1;
+            int r = Mpv.Command("sub-add", path, "select");
+            if (r < 0) return -1;
+            int id;
+            return int.TryParse(GetProp("current-tracks/sub/id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out id) ? id : -1;
+        }
+
+        /// <summary>Removes a specific subtitle track by its mpv track id (leaves other tracks alone).</summary>
+        public void RemoveSubtitleById(int id)
+        {
+            if (!Ready || id < 0) return;
+            try { Mpv.Command("sub-remove", id.ToString(CultureInfo.InvariantCulture)); } catch { }
+        }
+
+        /// <summary>Removes every external subtitle track backed by <paramref name="path"/>.</summary>
+        public void RemoveExternalSubtitleTracks(string path)
+        {
+            if (!Ready || string.IsNullOrEmpty(path)) return;
+            var ids = new List<int>();
+            int count;
+            if (!int.TryParse(GetProp("track-list/count"), NumberStyles.Integer, CultureInfo.InvariantCulture, out count)) return;
+            for (int i = 0; i < count; i++)
+            {
+                if (GetProp("track-list/" + i + "/type") != "sub") continue;
+                string fn = GetProp("track-list/" + i + "/external-filename");
+                if (string.IsNullOrEmpty(fn)) continue;
+                try
+                {
+                    if (string.Equals(Path.GetFullPath(fn), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                    {
+                        int id;
+                        if (int.TryParse(GetProp("track-list/" + i + "/id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out id))
+                            ids.Add(id);
+                    }
+                }
+                catch { }
+            }
+            foreach (int id in ids) RemoveSubtitleById(id);
+        }
+
         /// <summary>Re-reads the currently selected external subtitle file from disk.</summary>
         public void ReloadSubtitles()
         {
@@ -701,7 +771,7 @@ namespace Ultra.Core
 
         public void SetHwdec(string mode) { if (Ready) Mpv.Set("hwdec", mode); }
         public void SetSubSize(string size) { if (Ready) Mpv.Set("sub-font-size", SubSizePx(size)); }
-        public void SetSubBg(bool on) { if (Ready) Mpv.Set("sub-border-style", on ? "background-box" : "outline"); }
+        public void SetSubBg(bool on) { if (Ready) ApplySubStyleOptions((name, value) => Mpv.Set(name, value), on ? "background-box" : "outline"); }
         public void SetAutoSubs(bool on) { if (Ready) Mpv.Set("sub-auto", on ? "fuzzy" : "no"); }
 
         /// <summary>Applies every subtitle customization option from Settings to the running player.</summary>
@@ -714,8 +784,8 @@ namespace Ultra.Core
             {
                 Mpv.Set("sub-font", string.IsNullOrEmpty(s.SubFont) ? "Segoe UI" : s.SubFont);
                 Mpv.Set("sub-font-size", SubSizePx(s.SubSize));
-                Mpv.Set("sub-border-style", SubStyleValue(s.SubStyle));
                 Mpv.Set("sub-color", SubColorValue(s.SubColor));
+                ApplySubStyleOptions((name, value) => Mpv.Set(name, value), s.SubStyle);
                 Mpv.Set("sub-pos", SubPosValue(s.SubPos, _subLift));
                 Mpv.Set("sub-delay", s.SubDelay.ToString("0.0#", CultureInfo.InvariantCulture));
                 Mpv.Set("sub-auto", s.AutoSubs ? "fuzzy" : "no");

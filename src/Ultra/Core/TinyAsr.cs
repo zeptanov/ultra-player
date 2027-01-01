@@ -80,7 +80,7 @@ namespace Ultra.Core
     {
         public const uint RequiredApi = 10;
         public const string ModelHost = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/";
-        public const int CacheTtlDays = 7;
+        public const int CacheTtlDays = 90;
         private const int SampleRate = 16000;
         private const double DetectSeconds = 30;      // tinylid looks at the first 30 s of speech
 

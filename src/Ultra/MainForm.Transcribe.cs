@@ -17,6 +17,8 @@ namespace Ultra.Controls
         // Live subtitle preview while recognition is still running (partial SRT written into the cache
         // and selected in mpv, so the text appears in sync with playback as words are recognized).
         private string _liveSubPath, _liveSubSource;
+        private string _liveSubSrt;
+        private int _liveSubId = -1;
         private int _liveSubWords = -1;
         private DateTime _liveSubWriteAt = DateTime.MinValue;
         private const int LiveSubIntervalMs = 450;
@@ -214,39 +216,58 @@ namespace Ultra.Controls
                 var segs = TinyAsr.BuildCues(words);
                 if (segs.Count == 0) return;
                 string srt = TinyAsr.BuildSrt(segs);
+                if (!force && srt == _liveSubSrt) { _liveSubWords = words.Count; _liveSubWriteAt = now; return; }
+                // Keep the live preview in one of two alternating files. Rewriting the file mpv has
+                // open and calling sub-reload made the subtitle blink away for a frame on every update
+                // (even while paused). Instead the freshly written file is added+selected and the
+                // previous track is removed by id: the renderer goes straight from old text to new.
                 Directory.CreateDirectory(TinyAsr.CacheDir);
-                string path = Path.Combine(TinyAsr.CacheDir, TinyAsr.CacheKey(job.SourcePath) + ".live.srt");
+                string key = TinyAsr.CacheKey(job.SourcePath);
+                string pathA = Path.Combine(TinyAsr.CacheDir, key + ".live.srt");
+                string pathB = Path.Combine(TinyAsr.CacheDir, key + ".live.b.srt");
+                bool first = string.IsNullOrEmpty(_liveSubPath) || _liveSubId < 0;
+                if (!first)
+                {
+                    // The user switched to another subtitle track (or turned subtitles off): don't
+                    // steal the selection back every tick. Resume once they return to our track.
+                    string sel = Player.SelectedSubtitleFile();
+                    if (string.IsNullOrEmpty(sel) || !SameLocalFile(sel, _liveSubPath)) return;
+                }
+                bool useB = !first && string.Equals(_liveSubPath, pathA, StringComparison.OrdinalIgnoreCase);
+                string path = useB ? pathB : pathA;
                 string tmp = path + ".tmp";
                 File.WriteAllText(tmp, srt, new UTF8Encoding(true));
-                if (File.Exists(path))
+                try { if (File.Exists(path)) File.Delete(path); } catch { }
+                File.Move(tmp, path);
+                int oldId = _liveSubId;
+                int newId = Player.LoadSubtitleSelect(path);
+                if (first || newId >= 0)
                 {
-                    try { File.Replace(tmp, path, null, true); }
-                    catch
-                    {
-                        try { File.Delete(path); } catch { }
-                        File.Move(tmp, path);
-                    }
+                    if (!first && newId >= 0 && oldId >= 0 && oldId != newId) Player.RemoveSubtitleById(oldId);
+                    _liveSubPath = path;
+                    _liveSubId = newId;
                 }
-                else File.Move(tmp, path);
-                bool first = !string.Equals(_liveSubPath, path, StringComparison.OrdinalIgnoreCase);
-                _liveSubPath = path;
+                _liveSubSrt = srt;
                 _liveSubWriteAt = now;
                 _liveSubWords = words.Count;
-                if (first) Player.LoadSubtitle(path, true);
-                else Player.ReloadSubtitles();
                 _videoBar.RefreshButtons();
             }
             catch { }
         }
 
-        /// <summary>Deletes the temporary partial SRT written for <paramref name="source"/> (never touches mpv).</summary>
+        private static void TryDelete(string f) { try { if (!string.IsNullOrEmpty(f) && File.Exists(f)) File.Delete(f); } catch { } }
+
+        /// <summary>Deletes the temporary partial SRT files written for <paramref name="source"/> (never touches mpv).</summary>
         private static void DeleteLiveSubFile(string source)
         {
             try
             {
                 if (string.IsNullOrEmpty(source)) return;
-                string f = Path.Combine(TinyAsr.CacheDir, TinyAsr.CacheKey(source) + ".live.srt");
-                if (File.Exists(f)) File.Delete(f);
+                string key = TinyAsr.CacheKey(source);
+                string a = Path.Combine(TinyAsr.CacheDir, key + ".live.srt");
+                string b = Path.Combine(TinyAsr.CacheDir, key + ".live.b.srt");
+                TryDelete(a + ".tmp"); TryDelete(b + ".tmp");
+                TryDelete(a); TryDelete(b);
             }
             catch { }
         }
@@ -260,16 +281,18 @@ namespace Ultra.Controls
                 if (_liveSubPath != null && _liveSubSource != null && _ready && Player != null &&
                     _current != null && !_current.IsOnline && SameLocalFile(_current.Source, _liveSubSource))
                 {
-                    // Only touch the selected track when it is our own partial file: the user may have
-                    // switched to another subtitle track while recognition was running.
-                    string sel = Player.SelectedSubtitleFile();
-                    if (string.IsNullOrEmpty(sel) || SameLocalFile(sel, _liveSubPath)) Player.RemoveSubtitle();
+                    // Only touch our own partial track by id: the user may have switched to
+                    // another subtitle track while recognition was running, and an unselected
+                    // leftover would otherwise stay in the subtitle list.
+                    if (_liveSubId >= 0) Player.RemoveSubtitleById(_liveSubId);
                 }
             }
             catch { }
             DeleteLiveSubFile(_liveSubSource);
             _liveSubPath = null;
             _liveSubSource = null;
+            _liveSubSrt = null;
+            _liveSubId = -1;
             _liveSubWords = -1;
             _liveSubWriteAt = DateTime.MinValue;
         }
@@ -292,6 +315,9 @@ namespace Ultra.Controls
                                 string.Equals(Path.GetFullPath(_current.Source), Path.GetFullPath(res.SourcePath), StringComparison.OrdinalIgnoreCase);
                 if (sameFile && !string.IsNullOrEmpty(res.SrtPath) && File.Exists(res.SrtPath))
                 {
+                    // Avoid stacking duplicate tracks of the same cached SRT (e.g. when the cached
+                    // transcript was auto-attached on load and then re-transcribed).
+                    Player.RemoveExternalSubtitleTracks(res.SrtPath);
                     Player.LoadSubtitle(res.SrtPath, true);
                     _videoBar.RefreshButtons();
                     if (notify) Toast("Расшифровка готова и загружена как субтитры", 3000, true);

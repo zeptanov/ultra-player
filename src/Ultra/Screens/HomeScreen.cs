@@ -13,7 +13,6 @@ namespace Ultra.Screens
         private readonly MainForm _main;
         public readonly ButtonEx BtnOpen, BtnFolder, BtnUrl;
         public readonly LinkEx BtnRecentHeader;
-        public readonly IconButton BtnSettings;
         private RectangleF _recentsArea;
         private int _recentHover = -1;
         private bool _recentRemoveHot;
@@ -38,11 +37,6 @@ namespace Ultra.Screens
             BtnRecentHeader = new LinkEx { Text = "Очистить" };
             BtnRecentHeader.Click += (s, e) => _main.ActClearRecent();
             Controls.Add(BtnRecentHeader);
-            BtnSettings = new IconButton { Glyph = Ico.Settings, GlyphSize = 19f, Tooltip = "Настройки", ShowThemeAccent = true, TabStop = true };
-            BtnSettings.Click += (s, e) => _main.ToggleSettings();
-            BtnSettings.MouseEnter += (s, e) => TipWindow.ShowAt("Настройки (Ctrl+,)", BtnSettings.RectangleToScreen(BtnSettings.ClientRectangle));
-            BtnSettings.MouseLeave += (s, e) => TipWindow.HideTip();
-            Controls.Add(BtnSettings);
         }
 
         public void ApplyTheme()
@@ -82,8 +76,6 @@ namespace Ultra.Screens
         {
             if (Width <= 0 || Height <= 0) return;
             int cw = ContentWidth, cx = ContentX;
-            int gs = Ui.P(36);
-            BtnSettings.SetBounds(Width - gs - Ui.P(14), Ui.P(10), gs, gs);
             int btnH = Ui.P(40);
             int totalW = Ui.P(168) + Ui.P(8) + Ui.P(168) + Ui.P(8) + Ui.P(168);
             int blockH = BlockHeight;
@@ -117,7 +109,7 @@ namespace Ultra.Screens
             int cw = ContentWidth, cx = ContentX;
             BtnRecentHeader.Visible = _recentCount > 0;
             if (_recentCount > 0) BtnRecentHeader.Bounds = new Rectangle(cx + cw - Ui.P(84), RecentsTop, Ui.P(84), Ui.P(28));
-            BtnOpen.TabStop = true; BtnFolder.TabStop = true; BtnUrl.TabStop = true; BtnSettings.TabStop = true;
+            BtnOpen.TabStop = true; BtnFolder.TabStop = true; BtnUrl.TabStop = true;
         }
 
         private RectangleF RecentRemoveRect(int rowIndex)

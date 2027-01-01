@@ -419,6 +419,7 @@ namespace Ultra.Controls
             LayoutChildren();
             _status.Visible = true;
             _status.BringToFront();
+            BringCaptureShieldToFront();
             _status.RelayoutPublic();
         }
 
@@ -444,6 +445,7 @@ namespace Ultra.Controls
             {
                 _status.Visible = true;
                 _status.BringToFront();
+                BringCaptureShieldToFront();
                 _status.RelayoutPublic();
             }
         }

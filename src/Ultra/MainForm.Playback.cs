@@ -577,6 +577,8 @@ namespace Ultra.Controls
             if (_ready) Player.Stop();
             _current = null;
             _showHome = true;
+            _settingsVisible = false;
+            _playlistVisible = false;
             _audioMode = false;
             _audioMeta = null;
             _audioTitle = ""; _audioArtist = "";
@@ -796,7 +798,7 @@ namespace Ultra.Controls
             _videoBar.RefreshButtons(); _audioBar.RefreshButtons();
             var bar = _audioMode ? _audioBar : _videoBar;
             bar.SetTime(p.Time, p.Duration);
-            if (!_audioMode && _overlayVisible) { _videoBar.Visible = true; _videoBar.BringToFront(); }
+            if (!_audioMode && _overlayVisible) { _videoBar.Visible = true; _videoBar.BringToFront(); BringCaptureShieldToFront(); }
             if (_isCompactPending)
             {
                 _isCompactPending = false;
@@ -811,7 +813,22 @@ namespace Ultra.Controls
                 DeleteLiveSubFile(_liveSubSource);
                 _liveSubSource = null;
             }
-            _liveSubPath = null; _liveSubWords = -1; _liveSubWriteAt = DateTime.MinValue;
+            _liveSubPath = null; _liveSubSrt = null; _liveSubId = -1; _liveSubWords = -1; _liveSubWriteAt = DateTime.MinValue;
+            // Re-attach the saved Ultra transcript for this file right away (it used to vanish after
+            // an app restart because the cache was only consulted when the Transcribe window opened).
+            if (_current != null && !_current.IsOnline && !string.IsNullOrEmpty(_current.Source))
+            {
+                try
+                {
+                    var cached = TinyAsr.FindCached(_current.Source);
+                    if (cached != null && !string.IsNullOrEmpty(cached.SrtPath) && File.Exists(cached.SrtPath))
+                    {
+                        int id = Player.LoadSubtitleSelect(cached.SrtPath);
+                        if (id >= 0) _videoBar.RefreshButtons();
+                    }
+                }
+                catch { }
+            }
             if (_transcribeJob != null) UpdateLiveTranscribeSubs(_transcribeJob, true);
         }
         private bool _isCompactPending;

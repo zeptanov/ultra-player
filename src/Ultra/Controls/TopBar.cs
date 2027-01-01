@@ -15,8 +15,8 @@ namespace Ultra.Controls
         private readonly MainForm _main;
         private RectangleF _minR, _maxR, _closeR, _titleR;
         private RectangleF _swLightR, _swDarkR;
-        private RectangleF _homeR, _pinR;
-        private int _hot = -1; // 1 min, 2 max, 3 close, 4 light theme, 5 dark theme, 6 home, 7 pin (always on top)
+        private RectangleF _homeR, _gearR, _pinR;
+        private int _hot = -1; // 1 min, 2 max, 3 close, 4 light theme, 5 dark theme, 6 home, 7 pin (always on top), 8 settings
 
         private bool HomeVisible => _main != null && _main.ShowHomeButton;
 
@@ -38,9 +38,10 @@ namespace Ultra.Controls
                 float swY = (Height - swH) / 2f;
                 _swLightR = new RectangleF(swX + Ui.Pf(2), swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
                 _swDarkR = new RectangleF(_swLightR.Right, swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
-                // «На главную» button right after the theme capsule; pin (always on top) right after it.
+                // Home right after the theme capsule, then the settings gear, then the pin.
                 _homeR = new RectangleF(swX + swW + Ui.Pf(8), swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
-                _pinR = new RectangleF(HomeVisible ? _homeR.Right + Ui.Pf(4) : _homeR.X, swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
+                _gearR = new RectangleF(_homeR.Right + Ui.Pf(4), swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
+                _pinR = new RectangleF(_gearR.Right + Ui.Pf(4), swY + Ui.Pf(2), Ui.Pf(30), Ui.Pf(26));
                 _titleR = new RectangleF(Ui.Pf(156), 0, Math.Max(0, Width - Ui.Pf(312)), Height);
 
                 // Traffic lights, right to left: red (close), green (maximize/restore), yellow (minimize).
@@ -62,7 +63,8 @@ namespace Ultra.Controls
             float brandW = Ui.Pf(24 + 34 + 10);
             float homeX = Ui.Pf(12) + brandW;
             _homeR = new RectangleF(homeX, (Height - Ui.Pf(26)) / 2f, Ui.Pf(30), Ui.Pf(26));
-            _pinR = new RectangleF(HomeVisible ? _homeR.Right + Ui.Pf(4) : _homeR.X, (Height - Ui.Pf(26)) / 2f, Ui.Pf(30), Ui.Pf(26));
+            _gearR = new RectangleF(_homeR.Right + Ui.Pf(4), (Height - Ui.Pf(26)) / 2f, Ui.Pf(30), Ui.Pf(26));
+            _pinR = new RectangleF(_gearR.Right + Ui.Pf(4), (Height - Ui.Pf(26)) / 2f, Ui.Pf(30), Ui.Pf(26));
             float titleX = _pinR.Right + Ui.Pf(8);
             _titleR = new RectangleF(titleX, 0, Math.Max(0, _minR.X - Ui.Pf(16) - titleX), Height);
         }
@@ -70,7 +72,8 @@ namespace Ultra.Controls
         private int Hit(Point p)
         {
             var t = Theme.Current;
-            if (HomeVisible && _homeR.Contains(p)) return 6;
+            if (_homeR.Contains(p)) return 6;
+            if (_gearR.Contains(p)) return 8;
             if (_pinR.Contains(p)) return 7;
             if (t != null && t.Strofy)
             {
@@ -99,9 +102,10 @@ namespace Ultra.Controls
                 else if (h == 3) TipWindow.ShowAt("Закрыть", RectangleToScreen(Rectangle.Round(_closeR)), false);
                 else if (h == 4) TipWindow.ShowAt("Светлая тема", RectangleToScreen(Rectangle.Round(_swLightR)), false);
                 else if (h == 5) TipWindow.ShowAt("Тёмная тема", RectangleToScreen(Rectangle.Round(_swDarkR)), false);
-                else if (h == 6) TipWindow.ShowAt("На главную", RectangleToScreen(Rectangle.Round(_homeR)), false);
+                else if (h == 6) TipWindow.ShowAt(_main.IsHomeActive ? "Вы на главной" : "На главную", RectangleToScreen(Rectangle.Round(_homeR)), false);
+                else if (h == 8) TipWindow.ShowAt("Настройки (Ctrl+,)", RectangleToScreen(Rectangle.Round(_gearR)), false);
                 else if (h == 7) TipWindow.ShowAt(_main.AlwaysOnTop ? "Открепить окно" : "Закрепить поверх всех окон", RectangleToScreen(Rectangle.Round(_pinR)), false);
-                Cursor = (h == 6 || h == 7 || (strofy && h >= 4 && h <= 5)) ? Cursors.Hand : Cursors.Default;
+                Cursor = ((h == 6 && !_main.IsHomeActive) || h == 7 || h == 8 || (strofy && h >= 4 && h <= 5)) ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
             base.OnMouseMove(e);
@@ -119,7 +123,15 @@ namespace Ultra.Controls
                 int h = Hit(e.Location);
                 if (h == 4) { _main.SwitchTheme(false); return; }
                 if (h == 5) { _main.SwitchTheme(true); return; }
-                if (h == 6) { TipWindow.HideTip(); _main.GoHome(); return; }
+                if (h == 6)
+                {
+                    TipWindow.HideTip();
+                    if (!_main.IsHomeActive) _main.GoHome();
+                    else if (_main.SettingsVisible) _main.ToggleSettings(false);
+                    else if (_main.PlaylistVisible) _main.TogglePlaylist(false);
+                    return;
+                }
+                if (h == 8) { TipWindow.HideTip(); _main.ToggleSettings(); return; }
                 if (h == 7) { TipWindow.HideTip(); _main.ToggleAlwaysOnTop(); return; }
                 if (h == 1) { _main.WindowState = FormWindowState.Minimized; return; }
                 if (h == 2) { _main.ToggleMaximize(); return; }
@@ -166,8 +178,9 @@ namespace Ultra.Controls
             var fb = Ui.Font(12.5f, FontStyle.Bold);
             Ui.DrawText(g, "Ultra", fb, t.TitleBarText, new RectangleF(mark.Right + Ui.Pf(8), 0, Ui.Pf(60), Height), Ui.SfLeft);
 
-            // «На главную» button
-            if (HomeVisible) DrawHomeButton(g, _homeR, t, false);
+            // Home / settings / pin buttons
+            DrawHomeButton(g, _homeR, t, false);
+            DrawSettingsButton(g, _gearR, t, false);
             DrawPinButton(g, _pinR, t, false);
 
             // Current title
@@ -199,8 +212,9 @@ namespace Ultra.Controls
             DrawSwitchItem(g, _swLightR, Ico.LightMode, !dark, t);
             DrawSwitchItem(g, _swDarkR, Ico.DarkMode, dark, t);
 
-            // «На главную» button right after the theme capsule, pin (always on top) right after it
-            if (HomeVisible) DrawHomeButton(g, _homeR, t, true);
+            // Home right after the theme capsule, settings gear next to it, pin after the gear
+            DrawHomeButton(g, _homeR, t, true);
+            DrawSettingsButton(g, _gearR, t, true);
             DrawPinButton(g, _pinR, t, true);
 
             // Center caption (does not steal mouse)
@@ -224,13 +238,26 @@ namespace Ultra.Controls
             Ico.Draw(g, glyph, fg, r.X + r.Width / 2f, r.Y + r.Height / 2f, Ui.Pf(14));
         }
 
-        /// <summary>«На главную» — returns from the player to the home screen (shown only when not on home).</summary>
+        /// <summary>«Домой» — always visible; highlighted (inactive) while the home screen is active.</summary>
         private void DrawHomeButton(Graphics g, RectangleF r, Theme t, bool strofy)
         {
-            bool hot = _hot == 6;
-            if (hot) Ui.FillRound(g, strofy ? t.SurfaceHi : t.ControlBtnHover, r, strofy ? Ui.Pf(8) : r.Height / 2f);
-            Color fg = hot ? (strofy ? t.Text : t.TitleBarText) : (strofy ? t.Text2 : t.TitleBarText2);
+            bool active = _main != null && _main.IsHomeActive;
+            bool hot = _hot == 6 && !active;
+            float rad = strofy ? Ui.Pf(8) : r.Height / 2f;
+            if (active) Ui.FillRound(g, t.Accent, r, rad);
+            else if (hot) Ui.FillRound(g, strofy ? t.SurfaceHi : t.ControlBtnHover, r, rad);
+            Color fg = active ? t.OnAccent : (hot ? (strofy ? t.Text : t.TitleBarText) : (strofy ? t.Text2 : t.TitleBarText2));
             Ico.Draw(g, Ico.Home, fg, r.X + r.Width / 2f, r.Y + r.Height / 2f, Ui.Pf(16));
+        }
+
+        /// <summary>Settings gear next to the home button (always visible, in the player and on home).</summary>
+        private void DrawSettingsButton(Graphics g, RectangleF r, Theme t, bool strofy)
+        {
+            bool hot = _hot == 8;
+            float rad = strofy ? Ui.Pf(8) : r.Height / 2f;
+            if (hot) Ui.FillRound(g, strofy ? t.SurfaceHi : t.ControlBtnHover, r, rad);
+            Color fg = hot ? (strofy ? t.Text : t.TitleBarText) : (strofy ? t.Text2 : t.TitleBarText2);
+            Ico.Draw(g, Ico.Settings, fg, r.X + r.Width / 2f, r.Y + r.Height / 2f, Ui.Pf(16));
         }
 
         /// <summary>Закрепление окна поверх всех окон — кнопка с меняющейся иконкой: наклонённая булавка,

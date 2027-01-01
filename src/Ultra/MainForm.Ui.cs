@@ -42,9 +42,19 @@ namespace Ultra.Controls
                 _settingsVisible = true;
                 _playlistVisible = false;
                 if (tab >= 0) _settingsPanel.SetTab(tab);
-                // Lay out first so the overlay has its final size when the content is built.
+                // Build the whole panel while it is still hidden, then reveal it in one go.
+                // Showing it first (Visible=true + SetBounds) let Windows paint the old/empty
+                // shell before Rebuild() finished, so the rail appeared before the content.
+                _settingsBuilding = true;
+                _settingsPanel.Visible = false;
+                try
+                {
+                    LayoutChildren();
+                    _settingsPanel.Rebuild();
+                }
+                finally { _settingsBuilding = false; }
                 LayoutChildren();
-                _settingsPanel.Rebuild();
+                _settingsPanel.Invalidate(true);
                 RefreshQueueUi();
                 return;
             }
@@ -83,6 +93,7 @@ namespace Ultra.Controls
                 {
                     _videoBar.Visible = true;
                     _videoBar.BringToFront();
+                    BringCaptureShieldToFront();
                     _videoBar.RefreshButtons();
                 }
                 Activate();
@@ -381,7 +392,6 @@ namespace Ultra.Controls
             e.Add(new MenuEntry { Text = "Открыть файл…", Shortcut = "Ctrl+O", Glyph = Ico.FolderOpen, Click = () => ActOpenFiles() });
             e.Add(new MenuEntry { Text = "Открыть ссылку…", Shortcut = "Ctrl+U", Glyph = Ico.Link, Click = ActOpenUrlDialog });
             e.Add(new MenuEntry { Text = TranscribeMenuText, Glyph = Ico.Subtitles, Enabled = CanOpenTranscribeMenu, Click = ActTranscribeDialog });
-            e.Add(new MenuEntry { Text = "Настройки", Shortcut = "Ctrl+,", Glyph = Ico.Settings, Click = () => ToggleSettings(true) });
             e.Add(new MenuEntry { Separator = true });
             e.Add(new MenuEntry { Text = "Компактное окно (аудио)", Shortcut = "Ctrl+Shift+P", Glyph = Ico.PictureInPicture, Enabled = _audioMode, Click = ActCompactToggle });
             e.Add(new MenuEntry { Text = "Лёгкий режим", Checked = S.LiteMode, Click = ToggleLiteMode });
@@ -446,7 +456,6 @@ namespace Ultra.Controls
             else if (CanOpenTranscribeMenu) e.Add(new MenuEntry { Text = TranscribeMenuText, Glyph = Ico.Subtitles, Click = ActTranscribeDialog });
             e.Add(new MenuEntry { Text = "Информация", Shortcut = "I", Glyph = Ico.Info, Click = ShowInfoDialog });
             e.Add(new MenuEntry { Text = "Очередь", Shortcut = "Ctrl+L", Glyph = Ico.QueueMusic, Click = () => TogglePlaylist() });
-            e.Add(new MenuEntry { Text = "Настройки", Shortcut = "Ctrl+,", Glyph = Ico.Settings, Click = () => ToggleSettings(true) });
             e.Add(new MenuEntry { Separator = true });
             e.Add(new MenuEntry { Text = _audioMode ? "Компактное окно" : "Мини-режим (только аудио)", Glyph = Ico.PictureInPicture, Enabled = _audioMode, Click = ActCompactToggle });
             e.Add(new MenuEntry { Text = _fullscreen ? "Выйти из полноэкранного режима" : "Во весь экран", Shortcut = "F", Glyph = _fullscreen ? Ico.FullscreenExit : Ico.Fullscreen, Click = () => ActFullscreenToggle() });

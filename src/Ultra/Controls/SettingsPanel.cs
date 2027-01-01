@@ -822,7 +822,7 @@ namespace Ultra.Controls
             });
 
             b.Section("Кеш расшифровок");
-            b.Toggle("Автоматически очищать кеш", "Удалять расшифровки старше 7 дней при запуске Ultra и перед новым распознаванием", s.TranscribeAutoClean, v =>
+            b.Toggle("Автоматически очищать кеш", "Удалять расшифровки старше 90 дней при запуске Ultra и перед новым распознаванием", s.TranscribeAutoClean, v =>
             {
                 s.TranscribeAutoClean = v;
                 _main.OnSettingsChanged();

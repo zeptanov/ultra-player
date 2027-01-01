@@ -31,6 +31,7 @@ namespace Ultra.Controls
         private ControlBar _audioBar;
         private QueuePanel _queuePanel;
         private SettingsPanel _settingsPanel;
+        private CaptureShield _captureShield;
         private CompactForm _compact;
         private UrlDialog _urlDialog;
 
@@ -65,6 +66,7 @@ namespace Ultra.Controls
         private bool _statusVisible;
         private bool _playlistVisible;
         private bool _settingsVisible;
+        private bool _settingsBuilding;
 
         // overlay
         private bool _overlayVisible = true;
@@ -92,8 +94,10 @@ namespace Ultra.Controls
         public Settings S => Settings.Current;
         public bool IsFullscreen => _fullscreen;
         public bool IsCompactMode => _compactMode;
-        /// <summary>Shows the «На главную» title-bar button while a player screen is open.</summary>
-        public bool ShowHomeButton => _current != null && !_showHome;
+        /// <summary>The title-bar home button is always shown (inactive/selected on the home screen).</summary>
+        public bool ShowHomeButton => true;
+        /// <summary>True while the home screen is the active stage (home button shown as current/inactive).</summary>
+        public bool IsHomeActive => _showHome || _current == null;
         /// <summary>Окно закреплено поверх всех окон (кнопка-булавка в верхней панели).</summary>
         public bool AlwaysOnTop => TopMost;
         public bool PlaylistVisible => _playlistVisible;
@@ -174,6 +178,7 @@ namespace Ultra.Controls
             _queuePanel = new QueuePanel(this) { Visible = false };
             _settingsPanel = new SettingsPanel(this) { Visible = false };
             _compact = new CompactForm(this);
+            _captureShield = new CaptureShield();
 
             Controls.Add(_video);
             Controls.Add(_home);
@@ -184,6 +189,7 @@ namespace Ultra.Controls
             Controls.Add(_queuePanel);
             Controls.Add(_settingsPanel);
             Controls.Add(_topBar);
+            Controls.Add(_captureShield);
 
             WireEvents();
             RestoreWindowPlacement();
@@ -352,6 +358,7 @@ namespace Ultra.Controls
             if (_compactMode)
             {
                 _home.Visible = _audio.Visible = _video.Visible = _status.Visible = _videoBar.Visible = _audioBar.Visible = _queuePanel.Visible = _settingsPanel.Visible = false;
+                _captureShield.Visible = false;
                 UpdateVideoAlign();
                 EnsureUiTimer();
                 return;
@@ -366,7 +373,7 @@ namespace Ultra.Controls
             // The top bar stays above it so the window controls (traffic lights) remain reachable.
             bool settingsVis = _settingsVisible;
             bool queueVis = _playlistVisible && queueW > 0 && !settingsVis;
-            _settingsPanel.Visible = settingsVis;
+            _settingsPanel.Visible = settingsVis && !_settingsBuilding;
             if (settingsVis) _settingsPanel.SetBounds(0, topH, W, Math.Max(Ui.P(100), H - topH));
             _queuePanel.Visible = queueVis;
             if (queueVis) _queuePanel.SetBounds(contentW, topH, queueW, H - topH);
@@ -407,10 +414,21 @@ namespace Ultra.Controls
             if (queueVis) _queuePanel.BringToFront();
             if (settingsVis) _settingsPanel.BringToFront();
             if (topVisible) _topBar.BringToFront();
+            // The invisible capture shield sits above every sibling so ShareX-style window
+            // pickers see the whole window as one rect instead of separate bars/controls.
+            _captureShield.Visible = true;
+            _captureShield.SetBounds(0, 0, W, H);
+            _captureShield.BringToFront();
             if (audioStage) _audioBar.LayoutControls();
             if (videoStage) _videoBar.LayoutControls();
             UpdateVideoAlign();
             EnsureUiTimer();
+        }
+
+        /// <summary>Keeps the invisible ShareX capture shield topmost after another overlay calls BringToFront().</summary>
+        private void BringCaptureShieldToFront()
+        {
+            if (_captureShield != null && !_captureShield.IsDisposed && _captureShield.Visible) _captureShield.BringToFront();
         }
 
         /// <summary>The transport-refresh timer runs only while something is actually playing (or in compact mode).</summary>
@@ -461,6 +479,7 @@ namespace Ultra.Controls
             {
                 _videoBar.Visible = true;
                 _videoBar.BringToFront();
+                BringCaptureShieldToFront();
                 _videoBar.RefreshButtons();
             }
             if (!_overlayTimer.Enabled) _overlayTimer.Start();
