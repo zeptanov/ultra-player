@@ -81,6 +81,10 @@ namespace Ultra.Controls
         // startup
         private string _startupTarget;
         private bool _startupCompact;
+        private bool _startupMinimized;
+        private bool _startHidden;      // no target + StartMinimized: never show the window on launch
+        private bool _startHiddenHandled;
+        private bool _startupInitDone;
 
         // public state
         public Player Player { get; private set; }
@@ -152,6 +156,7 @@ namespace Ultra.Controls
                     string a = args[i];
                     if (string.IsNullOrEmpty(a)) continue;
                     if (a == "--compact") { _startupCompact = true; continue; }
+                    if (a == "--minimized") { _startupMinimized = true; continue; }
                     if (a == "--perf") { Perf.Enabled = true; continue; }
                     if (_startupTarget == null) _startupTarget = a;
                 }
@@ -191,6 +196,10 @@ namespace Ultra.Controls
             _overlayTimer.Tick += (s, e) => OverlayTimerTick();
             _saveTimer = new System.Windows.Forms.Timer { Interval = 600 };
             _saveTimer.Tick += (s, e) => { _saveTimer.Stop(); if (!_exiting) S.Save(); };
+            // «Запускать свёрнутым в трей»: with no file/URL passed the window is never shown at all
+            // (see SetVisibleCore), so there is no flash on Windows startup.
+            _startHidden = _startupTarget == null && !_startupCompact &&
+                           (_startupMinimized || (sm != null && sm.StartMinimized));
             // Both timers are started on demand (playback / visible video overlay), never idling on the home screen.
             Perf.Mark("MainForm ctor done");
         }
@@ -343,6 +352,7 @@ namespace Ultra.Controls
             if (_compactMode)
             {
                 _home.Visible = _audio.Visible = _video.Visible = _status.Visible = _videoBar.Visible = _audioBar.Visible = _queuePanel.Visible = _settingsPanel.Visible = false;
+                UpdateVideoAlign();
                 EnsureUiTimer();
                 return;
             }
@@ -399,6 +409,7 @@ namespace Ultra.Controls
             if (topVisible) _topBar.BringToFront();
             if (audioStage) _audioBar.LayoutControls();
             if (videoStage) _videoBar.LayoutControls();
+            UpdateVideoAlign();
             EnsureUiTimer();
         }
 
@@ -630,7 +641,7 @@ namespace Ultra.Controls
 
         private void UpdateTrayIcon()
         {
-            bool want = S != null && S.MinimizeToTray && !_exiting && IsHandleCreated;
+            bool want = S != null && (S.MinimizeToTray || _hiddenToTray) && !_exiting && IsHandleCreated;
             if (want && !_trayAdded) AddTrayIcon();
             else if (!want && _trayAdded) RemoveTrayIcon();
         }
@@ -687,7 +698,7 @@ namespace Ultra.Controls
         /// <summary>Hides the window into the notification area, keeping the player alive so that
         /// restoring it is instantaneous (no relaunch, no re-init of mpv). The current playback is
         /// stopped and cleared first, so the window comes back to the home screen.</summary>
-        private void HideToTray()
+        private void HideToTray(bool silent = false)
         {
             if (_hiddenToTray) return;
             try { ReturnToHomeForClose(); } catch { }
@@ -696,7 +707,7 @@ namespace Ultra.Controls
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             if (!_trayAdded) AddTrayIcon();
             Hide();
-            if (!_trayBalloonShown)
+            if (!silent && !_trayBalloonShown)
             {
                 _trayBalloonShown = true;
                 ShowTrayBalloon("Ultra остаётся в трее", "Клик по значку вернёт окно. Выход — правая кнопка мыши.");
@@ -807,20 +818,49 @@ namespace Ultra.Controls
             LayoutChildren();
         }
 
+        protected override void SetVisibleCore(bool value)
+        {
+            // Start minimized to tray: intercept the very first Show so the window is created and the
+            // player initializes while staying hidden (the tray icon is added in OnHandleCreated).
+            if (value && _startHidden && !_startHiddenHandled)
+            {
+                _startHiddenHandled = true;
+                _hiddenToTray = true;
+                _trayPrevState = FormWindowState.Normal;
+                if (!IsHandleCreated) { var h = Handle; }
+                base.SetVisibleCore(false);
+                BeginInvoke((Action)RunStartupInit);
+                return;
+            }
+            base.SetVisibleCore(value);
+        }
+
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            BeginInvoke((Action)RunStartupInit);
+        }
+
+        /// <summary>Runs once on the first message-loop pass: creates the player and handles the startup
+        /// target (also used when the window starts hidden in the tray).&lt;/summary&gt;
+        private void RunStartupInit()
+        {
+            if (_startupInitDone) return;
+            _startupInitDone = true;
             _shownAt = DateTime.Now;
             Perf.Mark("window shown");
             LayoutChildren();
-            BeginInvoke((Action)(() =>
-            {
-                Perf.Mark("message loop idle after show");
-                InitPlayer();
-                ProcessStartupTarget();
-                // Optional background work: store pruning, yt-dlp update cadence, GitHub release check.
-                try { RunOptionalTasks(); } catch { }
-            }));
+            Perf.Mark("message loop idle after show");
+            InitPlayer();
+            bool hadTarget = _startupTarget != null || _startupCompact;
+            ProcessStartupTarget();
+            // Fallback for the «Запускать свёрнутым в трей» path when the window was shown first.
+            if (!hadTarget && !_startHidden && (_startupMinimized || (S != null && S.StartMinimized)) && !_exiting && !_hiddenToTray && !_fatal)
+                HideToTray(true);
+            // Keep the HKCU Run entry pointing at this executable (an update or a moved portable copy).
+            if (S != null && S.AutoStart) { try { AutoStart.Apply(true); } catch { } }
+            // Optional background work: store pruning, yt-dlp update cadence, GitHub release check.
+            try { RunOptionalTasks(); } catch { }
         }
 
         protected override void OnResize(EventArgs e)

@@ -52,6 +52,7 @@ namespace Ultra.Core
         public int Percent = -1;       // -1 while indeterminate
         public string PreviewText = ""; // tail of the text recognized so far (for live display)
         public int Words;              // words recognized so far
+        public List<TranscribeWord> WordList; // immutable snapshot of recognized words (null when unchanged)
     }
 
     internal sealed class TranscribeResult
@@ -945,20 +946,27 @@ namespace Ultra.Core
 
             string previewText = "";
             int previewWords = 0;
+            var words = new List<TranscribeWord>();
+            int snapshotCount = -1;
             var report = new Action<string, string, int>((stage, detail, pct) =>
             {
                 if (progress == null) return;
+                List<TranscribeWord> snap = null;
+                if (words.Count != snapshotCount)
+                {
+                    snapshotCount = words.Count;
+                    snap = new List<TranscribeWord>(words);
+                }
                 progress(new TranscribeProgress
                 {
                     Stage = stage ?? "", Detail = detail ?? "", Percent = pct,
-                    PreviewText = previewText, Words = previewWords
+                    PreviewText = previewText, Words = previewWords, WordList = snap
                 });
             });
 
             IntPtr asrModels = IntPtr.Zero, asrFile = IntPtr.Zero, lid = IntPtr.Zero;
             Mpv mpv = null;
             var reader = new WavReader();
-            var words = new List<TranscribeWord>();
             var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
             bool cacheWritten = false;
             try

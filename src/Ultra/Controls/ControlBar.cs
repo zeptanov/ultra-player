@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using Ultra.Core;
+using Ultra.Native;
 using Ultra.UI;
 
 namespace Ultra.Controls
@@ -52,8 +53,8 @@ namespace Ultra.Controls
             BtnPlay = Make(Ico.Play, "Воспроизведение (Пробел)", () => _main.TogglePlayPause(), 30f); BtnPlay.Primary = true; BtnPlay.ShowBg = true;
             BtnPrev = Make(Ico.SkipPrevious, "Предыдущее (P)", () => _main.ActPrev(), 24f);
             BtnNext = Make(Ico.SkipNext, "Следующее (N)", () => _main.ActNext(), 24f);
-            BtnBack10 = Make(Ico.Replay10, "Назад 10 с (←)", () => _main.ActSeekRel(-10), 24f);
-            BtnFwd10 = Make(Ico.Forward10, "Вперёд 10 с (→)", () => _main.ActSeekRel(10), 24f);
+            BtnBack10 = Make(Ico.Replay10, "Назад 10 с (←)", () => _main.ActSeekRel(-(_main.S != null ? _main.S.SeekStepBack : 10)), 24f);
+            BtnFwd10 = Make(Ico.Forward10, "Вперёд 10 с (→)", () => _main.ActSeekRel(_main.S != null ? _main.S.SeekStepFwd : 10), 24f);
             BtnMute = Make(Ico.VolumeUp, "Звук (M)", () => _main.ActToggleMute(), 23f);
             BtnSubs = Make(Ico.Subtitles, "Субтитры (V)", () => _main.ShowSubsMenu(BtnSubs), 22f);
             BtnAudio = Make(Ico.Audiotrack, "Аудиодорожка (B)", () => _main.ShowAudioMenu(BtnAudio), 22f);
@@ -95,7 +96,9 @@ namespace Ultra.Controls
             foreach (var b in new[] { BtnPlay, BtnPrev, BtnNext, BtnBack10, BtnFwd10, BtnMute, BtnSubs, BtnAudio, BtnSpeed, BtnMore, BtnFull, BtnPip, BtnShot, BtnList, BtnRepeat, BtnShuffle, BtnDownload, BtnQueueClose })
             {
                 Controls.Add(b);
-                AttachTip(b, b.Tooltip);
+                // Seek buttons show the configured step (the tooltip text is refreshed in RefreshButtons).
+                if (b == BtnBack10 || b == BtnFwd10) AttachTip(b, null, () => b.Tooltip);
+                else AttachTip(b, b.Tooltip);
             }
             Controls.Add(Seek); Controls.Add(VolumeSlider); Controls.Add(LblCur); Controls.Add(LblDur);
             // Seek shows its own time bubble on hover; a second tooltip would overlap it.
@@ -218,9 +221,38 @@ namespace Ultra.Controls
             Seek.OpaqueBack = _surface;
             VolumeSlider.OpaqueBack = _surface;
             Seek.Invalidate(); VolumeSlider.Invalidate();
+            ApplyOpacity();
             _layoutSig = "";
             UpdateRegion();
             RefreshButtons();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                // WS_EX_LAYERED lets SetLayeredWindowAttributes blend the video overlay bar with the
+                // picture at the configured opacity; the audio bar stays an opaque themed card.
+                if (!AudioStyle) cp.ExStyle |= 0x00080000;
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyOpacity();
+        }
+
+        /// <summary>Applies «Прозрачность панели управления» (OverlayOpacity, 20..100 %) to the overlay bar window.</summary>
+        private void ApplyOpacity()
+        {
+            if (!IsHandleCreated || AudioStyle) return;
+            int op = _main != null && _main.S != null ? _main.S.OverlayOpacity : 100;
+            op = Math.Max(20, Math.Min(100, op));
+            byte alpha = (byte)Math.Round(255.0 * op / 100.0);
+            try { NativeMethods.SetLayeredWindowAttributes(Handle, 0, alpha, 0x02 /*LWA_ALPHA*/); } catch { }
         }
 
         public void LayoutControls()
@@ -510,6 +542,12 @@ namespace Ultra.Controls
             BtnShuffle.TintOverride = _main.Shuffle && AudioStyle ? Theme.Current.Accent : (Color?)null;
             BtnNext.EnabledVisual = _main.CanNext || _main.PlaylistCount > 1;
             BtnPrev.EnabledVisual = _main.CanPrev || _main.PlaylistCount > 1;
+            int stepBack = _main.S != null ? _main.S.SeekStepBack : 10;
+            int stepFwd = _main.S != null ? _main.S.SeekStepFwd : 10;
+            string tipBack = "Назад " + stepBack + " с (←)";
+            string tipFwd = "Вперёд " + stepFwd + " с (→)";
+            if (BtnBack10.Tooltip != tipBack) BtnBack10.Tooltip = tipBack;
+            if (BtnFwd10.Tooltip != tipFwd) BtnFwd10.Tooltip = tipFwd;
             AutoNext.SetOn(Settings.Current.AutoPlayNext, false);
             AspectLock.SetOn(Settings.Current.AspectLock, false);
             BtnPip.SetGlyph(_main.IsCompactMode ? Ico.Restore : Ico.PictureInPicture);
@@ -540,13 +578,14 @@ namespace Ultra.Controls
             }
             if (t.Strofy)
             {
-                // «Строфы» dark: flat ink pill on video (1px hairline).
-                Ui.FillRound(g, Color.FromArgb(0xF2, 0x0D, 0x0D, 0x0D), full, rad);
+                // «Строфы» dark: flat ink pill on video (1px hairline). Window-level alpha (ApplyOpacity)
+                // provides the transparency, so the fill itself is opaque.
+                Ui.FillRound(g, Color.FromArgb(0xFF, 0x0D, 0x0D, 0x0D), full, rad);
                 Ui.StrokeRound(g, Color.FromArgb(40, 255, 255, 255), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), rad, 1f);
                 return;
             }
             // Ultra dark: floating glass pill: soft dark translucent surface + hairline light border.
-            Ui.FillRound(g, Color.FromArgb(0xF0, 0x10, 0x12, 0x17), full, rad);
+            Ui.FillRound(g, Color.FromArgb(0xFF, 0x10, 0x12, 0x17), full, rad);
             Ui.StrokeRound(g, Color.FromArgb(30, 255, 255, 255), new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), rad, 1f);
         }
     }

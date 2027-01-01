@@ -51,6 +51,11 @@ namespace Ultra.Core
         public bool TranscribeAutoClean = true; // purge transcription cache files older than 7 days
         public string TranscribeLang = "auto";  // "auto" or a TinyASR base language code (ru, en, …)
         public bool TranscribePara = true;      // split long transcripts into paragraphs (tinypar)
+        public int OverlayOpacity = 90;         // video control bar opacity in % (20..100)
+        public int SeekStepBack = 10;           // seek-back button / ← step in seconds (1..120)
+        public int SeekStepFwd = 10;            // seek-forward button / → step in seconds (1..120)
+        public bool AutoStart = false;          // launch Ultra with Windows (HKCU Run)
+        public bool StartMinimized = false;     // start hidden in the tray (when no file/URL is passed)
 
         // Runtime-only
         [ScriptIgnore] public bool Portable;
@@ -190,6 +195,11 @@ namespace Ultra.Core
             if (d.TryGetValue("TranscribeAutoClean", out v) && BoolVal(v) is bool tac) s.TranscribeAutoClean = tac;
             if (d.TryGetValue("TranscribeLang", out v) && (v as string) is string tl && tl.Length > 0 && tl.Length <= 16) s.TranscribeLang = tl;
             if (d.TryGetValue("TranscribePara", out v) && BoolVal(v) is bool tp) s.TranscribePara = tp;
+            if (d.TryGetValue("OverlayOpacity", out v) && IntVal(v) is int oo) s.OverlayOpacity = Math.Max(20, Math.Min(100, oo));
+            if (d.TryGetValue("SeekStepBack", out v) && IntVal(v) is int sbk) s.SeekStepBack = Math.Max(1, Math.Min(120, sbk));
+            if (d.TryGetValue("SeekStepFwd", out v) && IntVal(v) is int sfw) s.SeekStepFwd = Math.Max(1, Math.Min(120, sfw));
+            if (d.TryGetValue("AutoStart", out v) && BoolVal(v) is bool ast) s.AutoStart = ast;
+            if (d.TryGetValue("StartMinimized", out v) && BoolVal(v) is bool stm) s.StartMinimized = stm;
         }
 
         public string SettingsPath => Path.Combine(DataDir, "settings.json");
@@ -215,6 +225,8 @@ namespace Ultra.Core
                     ["AutoPlayNext"] = AutoPlayNext, ["AspectLock"] = AspectLock, ["AutoCheckUpdates"] = AutoCheckUpdates, ["UpdateLastCheck"] = UpdateLastCheck,
                     ["McpServer"] = McpServer, ["LogVolume"] = LogVolume,
                     ["TranscribeAutoClean"] = TranscribeAutoClean, ["TranscribeLang"] = TranscribeLang, ["TranscribePara"] = TranscribePara,
+                    ["OverlayOpacity"] = OverlayOpacity, ["SeekStepBack"] = SeekStepBack, ["SeekStepFwd"] = SeekStepFwd,
+                    ["AutoStart"] = AutoStart, ["StartMinimized"] = StartMinimized,
                 };
                 AtomicWrite(SettingsPath, ser.Serialize(d));
             }
@@ -241,6 +253,11 @@ namespace Ultra.Core
             TranscribeAutoClean = def.TranscribeAutoClean;
             TranscribeLang = def.TranscribeLang;
             TranscribePara = def.TranscribePara;
+            OverlayOpacity = def.OverlayOpacity;
+            SeekStepBack = def.SeekStepBack;
+            SeekStepFwd = def.SeekStepFwd;
+            AutoStart = def.AutoStart;
+            StartMinimized = def.StartMinimized;
         }
 
         /// <summary>Application version as shown in UI (single source of truth).</summary>

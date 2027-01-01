@@ -199,6 +199,34 @@ const tools = [
     inputSchema: S(),
     handler: async () => callUltra('screenshot'),
   },
+  {
+    name: 'ultra_transcribe',
+    description: 'Start offline speech transcription (TinyASR: en/ru/uk) of a local video/audio file in the background. Without "path" transcribes the currently open local file. Recognized words are shown as live subtitles while it runs; poll ultra_transcribe_status for progress and the cached SRT/TXT result.',
+    inputSchema: S({
+      path: str('Local media file path (optional; defaults to the current item)'),
+      lang: str('Recognition language code (ru, en, uk, ...) or "auto" for automatic detection'),
+      paragraphs: { type: 'boolean', description: 'Split long transcripts into paragraphs (default from settings)' },
+    }),
+    handler: async ({ path, lang, paragraphs }) => {
+      const args = {};
+      if (path !== undefined && path !== null && String(path).trim() !== '') args.path = String(path);
+      if (lang !== undefined && lang !== null && String(lang).trim() !== '') args.lang = String(lang);
+      if (paragraphs !== undefined) args.paragraphs = !!paragraphs;
+      return callUltra('transcribe', args, 15000);
+    },
+  },
+  {
+    name: 'ultra_transcribe_status',
+    description: 'Status of the background transcription job: running/percent/stage/detail/words/live preview, and on finish the SRT/TXT cache paths and full text (plus error or cancelled state).',
+    inputSchema: S(),
+    handler: async () => callUltra('transcribe_status'),
+  },
+  {
+    name: 'ultra_transcribe_cancel',
+    description: 'Cancel the running background transcription job.',
+    inputSchema: S(),
+    handler: async () => callUltra('transcribe_cancel'),
+  },
 ];
 
 const toolMap = new Map(tools.map((t) => [t.name, t]));

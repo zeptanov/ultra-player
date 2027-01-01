@@ -100,17 +100,17 @@ namespace Ultra.Controls
             catch { return false; }
         }
 
-        /// <summary>With the aspect lock off, the picture is anchored to the top only while the bottom
-        /// control bar is visible (the bar then covers the black letterbox); when the bar hides the
-        /// picture centres again. With the lock on, the video fills the window, so it stays centred.</summary>
+        /// <summary>The picture is always centred statically (no top anchoring when the control bar
+        /// appears). Bottom subtitles are lifted above the floating control bar while it is visible.</summary>
         public void UpdateVideoAlign()
         {
             try
             {
                 var p = Player;
                 if (!_ready || p == null) return;
-                bool top = S != null && !S.AspectLock && _overlayVisible && VideoStageVisible;
-                p.SetVideoAlignTop(top);
+                p.SetVideoAlignTop(false);
+                bool lift = _overlayVisible && VideoStageVisible && S != null && S.SubPos == "bottom";
+                p.SetSubOverlayLift(lift);
             }
             catch { }
         }

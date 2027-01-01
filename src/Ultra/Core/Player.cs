@@ -142,8 +142,7 @@ namespace Ultra.Core
                     m.Option("audio-pitch-correction", "yes");
                     m.Option("audio-client-name", "Ultra");
                     m.Option("media-controls", "yes");
-                    // Picture anchoring is driven at runtime (SetVideoAlignTop): top while the bottom control
-                    // bar is visible so the bar covers the letterbox, centred otherwise.
+                    // Picture stays statically centred vertically (SetVideoAlignTop(false) keeps it that way).
                     m.Option("video-align-y", "0");
                     m.Option("vo-cursor-blur", "no");
                     m.Option("demuxer-max-bytes", "48MiB");
@@ -218,7 +217,14 @@ namespace Ultra.Core
             }
         }
 
-        private static string SubPosValue(string pos) => pos == "top" ? "10" : pos == "center" ? "50" : "100";
+        private static string SubPosValue(string pos, bool lifted = false)
+        {
+            if (pos == "top") return "10";
+            if (pos == "center") return lifted ? "40" : "50";
+            // While the floating control bar is over the video, bottom subtitles move up so the bar
+            // never covers the text (86 % of the window height keeps them just above the bar).
+            return lifted ? "86" : "100";
+        }
 
         private void OnLog(string line)
         {
@@ -507,8 +513,8 @@ namespace Ultra.Core
                 .Select(kv => kv.Key.Replace(",", " ").Replace("=", "") + ": " + kv.Value.Replace("\r", " ").Replace("\n", " ").Replace(",", " ")));
         }
 
-        /// <summary>Anchors the picture to the top edge (letterbox collects under the floating control bar)
-        /// or centres it vertically (default). No-op when the state is already right.</summary>
+        /// <summary>Anchors the picture to the top edge or centres it vertically (default).
+        /// Ultra keeps the picture statically centred; the state is tracked to avoid redundant mpv calls.</summary>
         public void SetVideoAlignTop(bool top)
         {
             if (_videoAlignTop == top) return;
@@ -573,7 +579,8 @@ namespace Ultra.Core
             if (!Ready || Idle) return;
             _eofRaised = false;
             Ended = false;
-            Mpv.Command("seek", delta.ToString("0.###", CultureInfo.InvariantCulture), "relative");
+            // Exact: ±step must land precisely on target instead of snapping to the nearest keyframe.
+            Mpv.Command("seek", delta.ToString("0.###", CultureInfo.InvariantCulture), "relative+exact");
         }
 
         public void SetVolume(double v)
@@ -660,6 +667,33 @@ namespace Ultra.Core
             Mpv.Command("sub-add", path, select ? "select" : "auto");
         }
 
+        /// <summary>Re-reads the currently selected external subtitle file from disk.</summary>
+        public void ReloadSubtitles()
+        {
+            if (Ready) { try { Mpv.Command("sub-reload"); } catch { } }
+        }
+
+        /// <summary>Removes the currently selected subtitle track.</summary>
+        public void RemoveSubtitle()
+        {
+            if (Ready) { try { Mpv.Command("sub-remove"); } catch { } }
+        }
+
+        /// <summary>External file backing the currently selected subtitle track; null when the
+        /// selected track is embedded or subtitles are off.</summary>
+        public string SelectedSubtitleFile() => GetProp("current-tracks/sub/external-filename");
+
+        private bool _subLift;
+
+        /// <summary>Lifts bottom subtitles above the floating control bar while it is visible on video.</summary>
+        public void SetSubOverlayLift(bool lift)
+        {
+            if (!Ready || _subLift == lift) return;
+            _subLift = lift;
+            var s = Settings.Current;
+            try { Mpv.Set("sub-pos", SubPosValue(s != null ? s.SubPos : "bottom", lift)); } catch { }
+        }
+
         public void RescanSubs()
         {
             if (Ready) Mpv.Command("rescan-external-files", "rescan");
@@ -682,7 +716,7 @@ namespace Ultra.Core
                 Mpv.Set("sub-font-size", SubSizePx(s.SubSize));
                 Mpv.Set("sub-border-style", SubStyleValue(s.SubStyle));
                 Mpv.Set("sub-color", SubColorValue(s.SubColor));
-                Mpv.Set("sub-pos", SubPosValue(s.SubPos));
+                Mpv.Set("sub-pos", SubPosValue(s.SubPos, _subLift));
                 Mpv.Set("sub-delay", s.SubDelay.ToString("0.0#", CultureInfo.InvariantCulture));
                 Mpv.Set("sub-auto", s.AutoSubs ? "fuzzy" : "no");
             }

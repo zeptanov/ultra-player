@@ -137,7 +137,7 @@ namespace Ultra
                     using (var sw = new StreamWriter(client, new UTF8Encoding(false)) { AutoFlush = true })
                     {
                         if (args == null || args.Length == 0) sw.WriteLine("--activate");
-                        else foreach (var a in args) { if (!string.IsNullOrEmpty(a) && a != "--perf") sw.WriteLine(a); }
+                        else foreach (var a in args) { if (!string.IsNullOrEmpty(a) && a != "--perf" && a != "--minimized") sw.WriteLine(a); }
                     }
                 }
             }

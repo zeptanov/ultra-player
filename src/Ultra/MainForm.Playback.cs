@@ -804,6 +804,15 @@ namespace Ultra.Controls
             }
             if (S.AspectLock) ApplyAspectLockToWindow();
             UpdateVideoAlign();
+            // A freshly loaded file has no external subtitle tracks: drop the stale partial SRT of a
+            // previous file (without touching mpv) and re-attach the live preview if the job matches.
+            if (_liveSubSource != null && (_current == null || _current.IsOnline || !SameLocalFile(_current.Source, _liveSubSource)))
+            {
+                DeleteLiveSubFile(_liveSubSource);
+                _liveSubSource = null;
+            }
+            _liveSubPath = null; _liveSubWords = -1; _liveSubWriteAt = DateTime.MinValue;
+            if (_transcribeJob != null) UpdateLiveTranscribeSubs(_transcribeJob, true);
         }
         private bool _isCompactPending;
 

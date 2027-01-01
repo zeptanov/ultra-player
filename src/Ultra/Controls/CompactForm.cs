@@ -188,8 +188,8 @@ namespace Ultra.Controls
             if (key == Keys.MediaStop) { _main.HandleAppCommand(NativeMethods.APPCOMMAND_MEDIA_STOP); return true; }
             if (key == Keys.MediaNextTrack) { _main.HandleAppCommand(NativeMethods.APPCOMMAND_MEDIA_NEXTTRACK); return true; }
             if (key == Keys.MediaPreviousTrack) { _main.HandleAppCommand(NativeMethods.APPCOMMAND_MEDIA_PREVIOUSTRACK); return true; }
-            if (key == Keys.Left) { _main.ActSeekRel(-10); return true; }
-            if (key == Keys.Right) { _main.ActSeekRel(10); return true; }
+            if (key == Keys.Left) { _main.ActSeekRel(-(_main.S != null ? _main.S.SeekStepBack : 10)); return true; }
+            if (key == Keys.Right) { _main.ActSeekRel(_main.S != null ? _main.S.SeekStepFwd : 10); return true; }
             if (key == Keys.Up) { _main.ActVolumeStep(5, false); return true; }
             if (key == Keys.Down) { _main.ActVolumeStep(-5, false); return true; }
             if (key == Keys.M) { _main.ActToggleMute(); return true; }

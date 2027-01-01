@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace Ultra.Core
@@ -18,6 +19,8 @@ namespace Ultra.Core
         public int Percent = -1;
         public string PreviewText = "";
         public int Words;
+        /// <summary>Snapshot of the words recognized so far (updated on the worker thread, read on the UI thread).</summary>
+        public List<TranscribeWord> WordList;
 
         public bool Running = true;
         public bool CancelRequested;
