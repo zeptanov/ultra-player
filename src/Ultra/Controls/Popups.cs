@@ -294,6 +294,7 @@ namespace Ultra.Controls
         private static Toast _inst;
         private readonly Timer _timer = new Timer();
         private string _text = "";
+        private bool _quiet;
         private Toast()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -308,18 +309,19 @@ namespace Ultra.Controls
         {
             get { var cp = base.CreateParams; cp.ExStyle |= 0x80 | 0x08000000 | 0x20; return cp; } // toolwindow | noactivate | transparent
         }
-        public static void Show(Form owner, string text, int ms = 2300)
+        public static void Show(Form owner, string text, int ms = 2300, bool quiet = false)
         {
             if (owner == null || string.IsNullOrEmpty(text)) return;
             if (_inst == null || _inst.IsDisposed) _inst = new Toast();
             var toast = _inst;
             toast._text = text;
-            var f = Ui.Font(13f);
+            toast._quiet = quiet;
+            var f = Ui.Font(quiet ? 12f : 13f);
             int w, h;
             using (var g = Graphics.FromHwnd(IntPtr.Zero))
             {
                 var sz = g.MeasureString(text, f, Ui.P(520), Ui.SfLeft);
-                w = (int)Math.Ceiling(sz.Width) + Ui.P(36); h = Ui.P(38);
+                w = (int)Math.Ceiling(sz.Width) + Ui.P(quiet ? 28 : 36); h = Ui.P(quiet ? 32 : 38);
             }
             if (w > Ui.P(560)) w = Ui.P(560);
             var area = owner.RectangleToScreen(owner.ClientRectangle);
@@ -352,13 +354,16 @@ namespace Ultra.Controls
             if (t.Strofy)
             {
                 // «Строфы」 toast: ink pill with onInk text, 8px corners.
-                Ui.FillRound(g, t.Text, full, Ui.Pf(8));
-                g.DrawString(_text, Ui.Font(12.5f, FontStyle.Bold), Ui.Brush(t.OnAccent), ClientRectangle, Ui.SfCenter);
+                Ui.FillRound(g, _quiet ? Ui.WithAlpha(t.Text, 220) : t.Text, full, Ui.Pf(8));
+                g.DrawString(_text, Ui.Font(_quiet ? 11.5f : 12.5f, FontStyle.Bold), Ui.Brush(t.OnAccent), ClientRectangle, Ui.SfCenter);
                 return;
             }
-            Ui.FillRound(g, t.Dark ? Color.FromArgb(0xF2, 0x24, 0x27, 0x2F) : Color.FromArgb(0xF2, 0x1F, 0x22, 0x28), full, Height / 2f);
-            Ui.StrokeRound(g, t.Dark ? Color.FromArgb(0x44, 0x49, 0x54) : Color.FromArgb(0x30, 0x33, 0x3A), new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Height / 2f, 1f);
-            g.DrawString(_text, Ui.Font(13f), Ui.Brush(Color.FromArgb(0xF2, 0xF3, 0xF5)), ClientRectangle, Ui.SfCenter);
+            // Quiet toasts (background job finished, etc.) are dimmer and have no border so they do not distract.
+            byte alpha = _quiet ? (byte)0xD8 : (byte)0xF2;
+            Ui.FillRound(g, t.Dark ? Color.FromArgb(alpha, 0x24, 0x27, 0x2F) : Color.FromArgb(alpha, 0x1F, 0x22, 0x28), full, Height / 2f);
+            if (!_quiet)
+                Ui.StrokeRound(g, t.Dark ? Color.FromArgb(0x44, 0x49, 0x54) : Color.FromArgb(0x30, 0x33, 0x3A), new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Height / 2f, 1f);
+            g.DrawString(_text, Ui.Font(_quiet ? 12f : 13f), Ui.Brush(_quiet ? Color.FromArgb(0xE6, 0xEC, 0xEF, 0xF2) : Color.FromArgb(0xF2, 0xF3, 0xF5)), ClientRectangle, Ui.SfCenter);
         }
     }
 

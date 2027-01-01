@@ -164,7 +164,7 @@ namespace Ultra.Controls
         public void Toast(string text, int ms = 2300, bool quiet = false)
         {
             if (string.IsNullOrEmpty(text) || _compactMode) return;
-            try { global::Ultra.Controls.Toast.Show(this, text, ms); } catch { }
+            try { global::Ultra.Controls.Toast.Show(this, text, ms, quiet); } catch { }
         }
 
         // ================= Drag & drop =================
@@ -300,6 +300,7 @@ namespace Ultra.Controls
                 }
                 entries.Add(new MenuEntry { Separator = true });
                 entries.Add(new MenuEntry { Text = "Загрузить субтитры из файла…", Glyph = Ico.FolderOpen, Click = LoadSubtitleFile });
+                entries.Add(new MenuEntry { Text = _transcribeJob != null ? TranscribeMenuText.Replace("Транскрибация: ", "Транскрибация — ") : "Распознать речь в субтитры…", Glyph = Ico.Subtitles, Enabled = CanOpenTranscribeMenu, Click = ActTranscribeDialog });
                 if (_current != null && !_current.IsOnline)
                     entries.Add(new MenuEntry { Text = "Найти субтитры рядом с видео", Glyph = Ico.Search, Click = () => { Player.RescanSubs(); Toast("Поиск субтитров…", 1500, true); } });
             }
@@ -379,6 +380,7 @@ namespace Ultra.Controls
             e.Add(new MenuEntry { Separator = true });
             e.Add(new MenuEntry { Text = "Открыть файл…", Shortcut = "Ctrl+O", Glyph = Ico.FolderOpen, Click = () => ActOpenFiles() });
             e.Add(new MenuEntry { Text = "Открыть ссылку…", Shortcut = "Ctrl+U", Glyph = Ico.Link, Click = ActOpenUrlDialog });
+            e.Add(new MenuEntry { Text = TranscribeMenuText, Glyph = Ico.Subtitles, Enabled = CanOpenTranscribeMenu, Click = ActTranscribeDialog });
             e.Add(new MenuEntry { Text = "Настройки", Shortcut = "Ctrl+,", Glyph = Ico.Settings, Click = () => ToggleSettings(true) });
             e.Add(new MenuEntry { Separator = true });
             e.Add(new MenuEntry { Text = "Компактное окно (аудио)", Shortcut = "Ctrl+Shift+P", Glyph = Ico.PictureInPicture, Enabled = _audioMode, Click = ActCompactToggle });
@@ -441,6 +443,7 @@ namespace Ultra.Controls
             e.Add(new MenuEntry { Separator = true });
             if (p != null && p.VideoTrackCount > 0) e.Add(new MenuEntry { Text = "Снимок кадра", Shortcut = "Ctrl+S", Glyph = Ico.Camera, Click = ActScreenshot });
             if (CurrentIsOnline) e.Add(new MenuEntry { Text = _downloadCts != null ? "Отменить загрузку" : "Скачать видео", Glyph = Ico.Download, Click = ActDownloadCurrent });
+            else if (CanOpenTranscribeMenu) e.Add(new MenuEntry { Text = TranscribeMenuText, Glyph = Ico.Subtitles, Click = ActTranscribeDialog });
             e.Add(new MenuEntry { Text = "Информация", Shortcut = "I", Glyph = Ico.Info, Click = ShowInfoDialog });
             e.Add(new MenuEntry { Text = "Очередь", Shortcut = "Ctrl+L", Glyph = Ico.QueueMusic, Click = () => TogglePlaylist() });
             e.Add(new MenuEntry { Text = "Настройки", Shortcut = "Ctrl+,", Glyph = Ico.Settings, Click = () => ToggleSettings(true) });

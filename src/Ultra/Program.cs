@@ -68,6 +68,13 @@ namespace Ultra
                 Store.Load();
                 Theme.Apply(Settings.Current);
                 try { if (Settings.Current.RegisterFiles) Assoc.EnsureRegisteredIfMissing(); } catch { }
+                // Auto-cleanup of the transcription cache runs off the UI thread so startup stays instant.
+                try
+                {
+                    if (Settings.Current.TranscribeAutoClean)
+                        System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { TinyAsr.CleanupOldCache(); } catch { } });
+                }
+                catch { }
                 Perf.Mark("settings loaded");
 
                 StartPipeServer();

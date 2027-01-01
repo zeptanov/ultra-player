@@ -16,6 +16,7 @@ publish/
 # --- Build output / distributables (heavy binaries, not source) ---
 # libmpv is ~116 MB and yt-dlp ~23 MB: fetched by tools/fetch-deps.ps1, not tracked.
 native/*.dll
+native/models/
 dist/
 !dist/.gitkeep
 *.exe

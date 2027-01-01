@@ -125,14 +125,16 @@ namespace Ultra.Core
                     m.Option("osd-level", "0");
                     m.Option("osd-on-seek", "no");
                     m.Option("osd-bar", "no");
-                    m.Option("sub-font", "Segoe UI");
+                    m.Option("sub-font", string.IsNullOrEmpty(Settings.Current.SubFont) ? "Segoe UI" : Settings.Current.SubFont);
                     m.Option("sub-font-size", SubSizePx(Settings.Current.SubSize));
                     m.Option("sub-border-size", "2.2");
                     m.Option("sub-shadow-offset", "1");
-                    m.Option("sub-color", "#F2FFFFFF");
+                    m.Option("sub-color", SubColorValue(Settings.Current.SubColor));
                     m.Option("sub-border-color", "#CC000000");
                     m.Option("sub-shadow-color", "#88000000");
-                    m.Option("sub-border-style", Settings.Current.SubBg ? "background-box" : "outline");
+                    m.Option("sub-border-style", SubStyleValue(Settings.Current.SubStyle));
+                    m.Option("sub-pos", SubPosValue(Settings.Current.SubPos));
+                    m.Option("sub-delay", Settings.Current.SubDelay.ToString("0.0#", CultureInfo.InvariantCulture));
                     m.Option("sub-auto", Settings.Current.AutoSubs ? "fuzzy" : "no");
                     m.Option("volume", "100");
                     m.Option("volume-max", "130");
@@ -153,7 +155,7 @@ namespace Ultra.Core
                     m.Option("watch-later", "no");
                     m.Option("save-position-on-quit", "no");
                     m.Option("ytdl", "no");
-                    m.Option("reset-on-next-file", "speed,panscan,keepaspect,video-aspect-override,video-rotate,audio-delay,sub-delay,pause");
+                    m.Option("reset-on-next-file", "speed,panscan,keepaspect,video-aspect-override,video-rotate,audio-delay,pause");
                 });
 
                 Mpv.PropertyChanged += OnProperty;
@@ -190,7 +192,33 @@ namespace Ultra.Core
             }
         }
 
-        private static string SubSizePx(string size) => size == "large" ? "62" : size == "small" ? "34" : "46";
+        private static string SubSizePx(string size) => size == "huge" ? "78" : size == "large" ? "62" : size == "small" ? "34" : "46";
+
+        private static string SubStyleValue(string style)
+        {
+            switch (style)
+            {
+                case "outline":
+                case "shadow":
+                case "none":
+                case "background-box": return style;
+                default: return "background-box";
+            }
+        }
+
+        private static string SubColorValue(string color)
+        {
+            switch (color)
+            {
+                case "warm": return "#F2FFF0D8";
+                case "yellow": return "#F2FFE45C";
+                case "cyan": return "#F286E3FF";
+                case "green": return "#F29CF27A";
+                default: return "#F2FFFFFF";
+            }
+        }
+
+        private static string SubPosValue(string pos) => pos == "top" ? "10" : pos == "center" ? "50" : "100";
 
         private void OnLog(string line)
         {
@@ -641,6 +669,25 @@ namespace Ultra.Core
         public void SetSubSize(string size) { if (Ready) Mpv.Set("sub-font-size", SubSizePx(size)); }
         public void SetSubBg(bool on) { if (Ready) Mpv.Set("sub-border-style", on ? "background-box" : "outline"); }
         public void SetAutoSubs(bool on) { if (Ready) Mpv.Set("sub-auto", on ? "fuzzy" : "no"); }
+
+        /// <summary>Applies every subtitle customization option from Settings to the running player.</summary>
+        public void ApplySubStyle()
+        {
+            if (!Ready) return;
+            var s = Settings.Current;
+            if (s == null) return;
+            try
+            {
+                Mpv.Set("sub-font", string.IsNullOrEmpty(s.SubFont) ? "Segoe UI" : s.SubFont);
+                Mpv.Set("sub-font-size", SubSizePx(s.SubSize));
+                Mpv.Set("sub-border-style", SubStyleValue(s.SubStyle));
+                Mpv.Set("sub-color", SubColorValue(s.SubColor));
+                Mpv.Set("sub-pos", SubPosValue(s.SubPos));
+                Mpv.Set("sub-delay", s.SubDelay.ToString("0.0#", CultureInfo.InvariantCulture));
+                Mpv.Set("sub-auto", s.AutoSubs ? "fuzzy" : "no");
+            }
+            catch { }
+        }
 
         public string GetProp(string name) { try { return Ready ? Mpv.Get(name) : null; } catch { return null; } }
         public void SetProp(string name, string value) { if (Ready) Mpv.Set(name, value); }

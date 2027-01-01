@@ -253,9 +253,7 @@ namespace Ultra.Controls
             if (_ready)
             {
                 Player.SetHwdec(S.Hwdec);
-                Player.SetSubSize(S.SubSize);
-                Player.SetSubBg(S.SubBg);
-                Player.SetAutoSubs(S.AutoSubs);
+                Player.ApplySubStyle();
             }
             ApplyAppearance();
             if (_current != null && _audioMode && !_current.IsOnline)

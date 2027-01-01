@@ -19,8 +19,13 @@ namespace Ultra.Core
         public bool RememberPosition = true;
         public bool ResumePrompt = true;
         public bool AutoSubs = true;
-        public bool SubBg = true;
-        public string SubSize = "normal";       // small | normal | large
+        public bool SubBg = true;               // legacy (migrated into SubStyle)
+        public string SubSize = "normal";       // small | normal | large | huge
+        public string SubFont = "Segoe UI";     // one of SubFonts: Segoe UI | Arial | Verdana | Tahoma | Georgia | Consolas
+        public string SubStyle = "background-box"; // background-box | outline | shadow | none
+        public string SubColor = "white";       // white | warm | yellow | cyan | green
+        public string SubPos = "bottom";        // bottom | center | top
+        public double SubDelay = 0;             // subtitle delay in seconds (-10..10)
         public bool AutoQueueFolder = true;
         public bool LiteMode;
         public bool ShowClock = false;
@@ -43,6 +48,9 @@ namespace Ultra.Core
         public string UpdateLastCheck = "";     // UTC timestamp of the last update check
         public bool McpServer = true;           // local control channel (named pipe) for MCP clients (Multitool, OpenCode)
         public bool LogVolume = false;          // logarithmic volume taper (slider position & step keys)
+        public bool TranscribeAutoClean = true; // purge transcription cache files older than 7 days
+        public string TranscribeLang = "auto";  // "auto" or a TinyASR base language code (ru, en, …)
+        public bool TranscribePara = true;      // split long transcripts into paragraphs (tinypar)
 
         // Runtime-only
         [ScriptIgnore] public bool Portable;
@@ -118,6 +126,15 @@ namespace Ultra.Core
             try { return Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture); } catch { return null; }
         }
 
+        public static readonly string[] SubFonts = { "Segoe UI", "Arial", "Verdana", "Tahoma", "Georgia", "Consolas" };
+
+        private static bool ValidSubFont(string font)
+        {
+            if (string.IsNullOrEmpty(font)) return false;
+            foreach (var f in SubFonts) if (f == font) return true;
+            return false;
+        }
+
         private static int? IntVal(object v)
         {
             if (v == null) return null;
@@ -138,7 +155,13 @@ namespace Ultra.Core
             if (d.TryGetValue("ResumePrompt", out v) && BoolVal(v) is bool rs) s.ResumePrompt = rs;
             if (d.TryGetValue("AutoSubs", out v) && BoolVal(v) is bool asb) s.AutoSubs = asb;
             if (d.TryGetValue("SubBg", out v) && BoolVal(v) is bool sb) s.SubBg = sb;
-            if (d.TryGetValue("SubSize", out v) && (v as string) is string ss && (ss == "small" || ss == "normal" || ss == "large")) s.SubSize = ss;
+            if (d.TryGetValue("SubSize", out v) && (v as string) is string ss && (ss == "small" || ss == "normal" || ss == "large" || ss == "huge")) s.SubSize = ss;
+            if (d.TryGetValue("SubFont", out v) && v is string sf && ValidSubFont(sf)) s.SubFont = sf;
+            if (d.TryGetValue("SubStyle", out v) && v is string sst && (sst == "background-box" || sst == "outline" || sst == "shadow" || sst == "none")) s.SubStyle = sst;
+            else if (d.TryGetValue("SubBg", out v) && BoolVal(v) is bool sbLegacy) s.SubStyle = sbLegacy ? "background-box" : "outline";
+            if (d.TryGetValue("SubColor", out v) && v is string scl && (scl == "white" || scl == "warm" || scl == "yellow" || scl == "cyan" || scl == "green")) s.SubColor = scl;
+            if (d.TryGetValue("SubPos", out v) && v is string sps && (sps == "bottom" || sps == "center" || sps == "top")) s.SubPos = sps;
+            if (d.TryGetValue("SubDelay", out v) && DblVal(v) is double sdl) s.SubDelay = Math.Max(-10, Math.Min(10, Math.Round(sdl, 1)));
             if (d.TryGetValue("AutoQueueFolder", out v) && BoolVal(v) is bool aq) s.AutoQueueFolder = aq;
             if (d.TryGetValue("LiteMode", out v) && BoolVal(v) is bool lm) s.LiteMode = lm;
             if (d.TryGetValue("ShowClock", out v) && BoolVal(v) is bool sc) s.ShowClock = sc;
@@ -164,6 +187,9 @@ namespace Ultra.Core
             if (d.TryGetValue("UpdateLastCheck", out v) && v is string ulc) s.UpdateLastCheck = ulc;
             if (d.TryGetValue("McpServer", out v) && BoolVal(v) is bool mcp) s.McpServer = mcp;
             if (d.TryGetValue("LogVolume", out v) && BoolVal(v) is bool lv) s.LogVolume = lv;
+            if (d.TryGetValue("TranscribeAutoClean", out v) && BoolVal(v) is bool tac) s.TranscribeAutoClean = tac;
+            if (d.TryGetValue("TranscribeLang", out v) && (v as string) is string tl && tl.Length > 0 && tl.Length <= 16) s.TranscribeLang = tl;
+            if (d.TryGetValue("TranscribePara", out v) && BoolVal(v) is bool tp) s.TranscribePara = tp;
         }
 
         public string SettingsPath => Path.Combine(DataDir, "settings.json");
@@ -179,7 +205,8 @@ namespace Ultra.Core
                 {
                     ["Theme"] = Theme, ["Accent"] = Accent, ["Style"] = Style, ["Hwdec"] = Hwdec, ["Volume"] = Volume, ["Muted"] = Muted,
                     ["Speed"] = Speed, ["RememberPosition"] = RememberPosition, ["ResumePrompt"] = ResumePrompt, ["AutoSubs"] = AutoSubs,
-                    ["SubBg"] = SubBg, ["SubSize"] = SubSize, ["AutoQueueFolder"] = AutoQueueFolder, ["LiteMode"] = LiteMode,
+                    ["SubBg"] = SubStyle == "background-box", ["SubSize"] = SubSize, ["SubFont"] = SubFont, ["SubStyle"] = SubStyle, ["SubColor"] = SubColor,
+                    ["SubPos"] = SubPos, ["SubDelay"] = SubDelay, ["AutoQueueFolder"] = AutoQueueFolder, ["LiteMode"] = LiteMode,
                     ["ShowClock"] = ShowClock, ["NativeFrame"] = NativeFrame, ["CompactAudio"] = CompactAudio,
                     ["WinX"] = WinX, ["WinY"] = WinY, ["WinW"] = WinW, ["WinH"] = WinH, ["WinMaximized"] = WinMaximized,
                     ["SaveDir"] = SaveDir, ["YtDlpAutoUpdate"] = YtDlpAutoUpdate, ["YtDlpLastCheck"] = YtDlpLastCheck,
@@ -187,6 +214,7 @@ namespace Ultra.Core
                     ["RegisterFiles"] = RegisterFiles, ["CloseToHome"] = CloseToHome, ["MinimizeToTray"] = MinimizeToTray,
                     ["AutoPlayNext"] = AutoPlayNext, ["AspectLock"] = AspectLock, ["AutoCheckUpdates"] = AutoCheckUpdates, ["UpdateLastCheck"] = UpdateLastCheck,
                     ["McpServer"] = McpServer, ["LogVolume"] = LogVolume,
+                    ["TranscribeAutoClean"] = TranscribeAutoClean, ["TranscribeLang"] = TranscribeLang, ["TranscribePara"] = TranscribePara,
                 };
                 AtomicWrite(SettingsPath, ser.Serialize(d));
             }
@@ -198,7 +226,8 @@ namespace Ultra.Core
             var def = new Settings();
             Theme = def.Theme; Accent = def.Accent; Style = def.Style; Hwdec = def.Hwdec; Volume = def.Volume; Muted = def.Muted; Speed = def.Speed;
             RememberPosition = def.RememberPosition; ResumePrompt = def.ResumePrompt; AutoSubs = def.AutoSubs; SubBg = def.SubBg;
-            SubSize = def.SubSize; AutoQueueFolder = def.AutoQueueFolder; LiteMode = def.LiteMode; ShowClock = def.ShowClock;
+            SubSize = def.SubSize; SubFont = def.SubFont; SubStyle = def.SubStyle; SubColor = def.SubColor; SubPos = def.SubPos; SubDelay = def.SubDelay;
+            AutoQueueFolder = def.AutoQueueFolder; LiteMode = def.LiteMode; ShowClock = def.ShowClock;
             NativeFrame = def.NativeFrame; CompactAudio = def.CompactAudio; SaveDir = def.SaveDir; YtDlpAutoUpdate = def.YtDlpAutoUpdate;
             Quality = def.Quality;
             RegisterFiles = def.RegisterFiles;
@@ -209,6 +238,9 @@ namespace Ultra.Core
             AutoCheckUpdates = def.AutoCheckUpdates;
             McpServer = def.McpServer;
             LogVolume = def.LogVolume;
+            TranscribeAutoClean = def.TranscribeAutoClean;
+            TranscribeLang = def.TranscribeLang;
+            TranscribePara = def.TranscribePara;
         }
 
         /// <summary>Application version as shown in UI (single source of truth).</summary>
