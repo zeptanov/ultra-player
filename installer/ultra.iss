@@ -5,7 +5,7 @@
 ; удаляется автоматически.
 
 #define MyAppName "Ultra"
-#define MyAppVersion "1.3.17"
+#define MyAppVersion "1.3.18"
 #define MyAppPublisher "Ultra"
 #define MyAppExeName "Ultra.exe"
 #define MyAppId "{7C4B8E62-5B93-4C0E-9F1D-2A6D8E4A1C37}"
@@ -76,6 +76,11 @@ Name: "startmenuicon"; Description: "Создать ярлык в меню Пу�
 Source: "..\dist\Ultra\Ultra.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\Ultra\Ultra.exe.config"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\Ultra\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\Ultra\tinyasr.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\Ultra\models\en-ru-uk.tzf"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\dist\Ultra\models\silero_vad.onnx"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\dist\Ultra\models\tinylid.bin"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\dist\Ultra\models\tinypar.tpar"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\dist\Ultra\yt-dlp\yt-dlp.exe"; DestDir: "{app}\yt-dlp"; Flags: ignoreversion
 Source: "..\tools\mcp-server.mjs"; DestDir: "{app}\mcp"; Flags: ignoreversion
 Source: "..\tools\package.json"; DestDir: "{app}\mcp"; Flags: ignoreversion
@@ -93,6 +98,7 @@ Filename: "{app}\{#MyAppExeName}"; Check: WizardSilent; Flags: nowait
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\yt-dlp"
+Type: filesandordirs; Name: "{app}\models"
 
 [Code]
 var

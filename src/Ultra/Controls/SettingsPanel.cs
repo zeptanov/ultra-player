@@ -15,10 +15,10 @@ namespace Ultra.Controls
     /// The panel covers the client area below the top bar (the window controls stay reachable).</summary>
     internal sealed class SettingsPanel : Control
     {
-        public const int TabAppearance = 0, TabPlayback = 1, TabOnline = 2, TabWindow = 3, TabMcp = 4, TabUpdates = 5, TabData = 6;
-        private const int TabCount = 7;
-        private static readonly string[] TabTitles = { "Оформление", "Воспроизведение", "Онлайн-видео", "Окно и Проводник", "MCP-сервер", "Обновления Ultra", "Данные" };
-        private static readonly string[] TabGlyphs = { Ico.Palette, Ico.PlayCircle, Ico.Public, Ico.PictureInPicture, Ico.Link, Ico.SystemUpdate, Ico.Save };
+        public const int TabAppearance = 0, TabPlayback = 1, TabSubtitles = 2, TabOnline = 3, TabWindow = 4, TabMcp = 5, TabUpdates = 6, TabTranscribe = 7, TabData = 8;
+        private const int TabCount = 9;
+        private static readonly string[] TabTitles = { "Оформление", "Воспроизведение", "Субтитры", "Онлайн-видео", "Окно и Проводник", "MCP-сервер", "Обновления Ultra", "Транскрибация", "Данные" };
+        private static readonly string[] TabGlyphs = { Ico.Palette, Ico.PlayCircle, Ico.ClosedCaption, Ico.Public, Ico.PictureInPicture, Ico.Link, Ico.SystemUpdate, Ico.Subtitles, Ico.Save };
 
         private readonly MainForm _main;
         private readonly SettingsTabRail _tabs;
@@ -34,7 +34,7 @@ namespace Ultra.Controls
 
         // armed confirmation buttons (clear history / reset settings)
         private sealed class ArmedButton { public ButtonEx Btn; public int Until; public string Idle, Armed; }
-        private readonly ArmedButton _armHistory, _armReset;
+        private readonly ArmedButton _armHistory, _armReset, _armModels, _armCache;
 
         // yt-dlp UI state
         private bool _ytBusy;
@@ -59,7 +59,7 @@ namespace Ultra.Controls
         private LinkEx _lnkUpdNotes;
 
         // data tab UI
-        private ButtonEx _btnClearHistory, _btnReset;
+        private ButtonEx _btnClearHistory, _btnReset, _btnModels, _btnCache;
 
         public SettingsPanel(MainForm main)
         {
@@ -82,6 +82,8 @@ namespace Ultra.Controls
 
             _armHistory = new ArmedButton { Idle = "Очистить историю", Armed = "Нажмите ещё раз, чтобы очистить" };
             _armReset = new ArmedButton { Idle = "Сбросить настройки", Armed = "Нажмите ещё раз, чтобы сбросить" };
+            _armModels = new ArmedButton { Idle = "Удалить модели", Armed = "Нажмите ещё раз, чтобы удалить" };
+            _armCache = new ArmedButton { Idle = "Очистить кеш", Armed = "Нажмите ещё раз, чтобы очистить" };
 
             _armTimer = new Timer { Interval = 500 };
             _armTimer.Tick += (s, e) => UpdateArmedButtons();
@@ -156,7 +158,7 @@ namespace Ultra.Controls
         {
             int now = Environment.TickCount;
             bool any = false;
-            foreach (var a in new[] { _armHistory, _armReset })
+            foreach (var a in new[] { _armHistory, _armReset, _armModels, _armCache })
             {
                 if (a == null) continue;
                 bool armed = a.Until != 0 && unchecked(now - a.Until) < 0;
@@ -233,10 +235,12 @@ namespace Ultra.Controls
             {
                 case TabAppearance: BuildAppearance(s, t, b); break;
                 case TabPlayback: BuildPlayback(s, t, b); break;
+                case TabSubtitles: BuildSubtitles(s, t, b); break;
                 case TabOnline: BuildOnline(s, t, b); break;
                 case TabWindow: BuildWindow(s, t, b); break;
                 case TabMcp: BuildMcp(s, t, b); break;
                 case TabUpdates: BuildUpdates(s, t, b); break;
+                case TabTranscribe: BuildTranscribe(s, t, b); break;
                 default: BuildData(s, t, b); break;
             }
             b.Finish();
@@ -330,14 +334,99 @@ namespace Ultra.Controls
             b.Section("Просмотр");
             b.Toggle("Запоминать позицию просмотра", "Продолжать с места остановки", s.RememberPosition, v => { s.RememberPosition = v; _main.OnSettingsChanged(); });
             b.Toggle("Файлы из папки — в очередь", "Следующие серии и треки запускаются автоматически", s.AutoQueueFolder, v => { s.AutoQueueFolder = v; _main.OnSettingsChanged(); });
+        }
 
-            b.Section("Субтитры");
-            b.Toggle("Подключать субтитры из папки", "Файлы субтитров с тем же именем, что и видео", s.AutoSubs, v => { s.AutoSubs = v; _main.OnSettingsChanged(); });
-            b.Choice("Размер субтитров", "Размер текста субтитров на видео", new[] { "Мелкие", "Обычные", "Крупные" }, s.SubSize == "small" ? 0 : s.SubSize == "large" ? 2 : 1, i =>
+        // ================= Tab: Субтитры =================
+        private static string SubDelayText(double d)
+        {
+            if (Math.Abs(d) < 0.05) return "0.0 с";
+            return (d > 0 ? "+" : "") + d.ToString("0.0", System.Globalization.CultureInfo.CurrentCulture) + " с";
+        }
+
+        private void BuildSubtitles(Settings s, Theme t, Builder b)
+        {
+            b.Section("Шрифт и размер");
+            int fontIdx = Math.Max(0, Array.IndexOf(Settings.SubFonts, s.SubFont));
+            b.Choice("Шрифт субтитров", "Гарнитура текста субтитров на видео", Settings.SubFonts, fontIdx, i =>
             {
-                s.SubSize = i == 0 ? "small" : i == 2 ? "large" : "normal";
+                s.SubFont = Settings.SubFonts[i];
                 _main.OnSettingsChanged();
-            }, Ui.P(236));
+            }, 0);
+            string[] sizeLabels = { "Мелкие", "Обычные", "Крупные", "Огромные" };
+            string[] sizeVals = { "small", "normal", "large", "huge" };
+            int sizeIdx = Math.Max(0, Array.IndexOf(sizeVals, s.SubSize));
+            b.Choice("Размер субтитров", "Мелкие — 34 px, обычные — 46 px, крупные — 62 px, огромные — 78 px", sizeLabels, sizeIdx, i =>
+            {
+                s.SubSize = sizeVals[i];
+                _main.OnSettingsChanged();
+            }, Ui.P(384));
+
+            b.Section("Оформление");
+            string[] styleLabels = { "Плашка", "Обводка", "Тень", "Без фона" };
+            string[] styleVals = { "background-box", "outline", "shadow", "none" };
+            int styleIdx = Math.Max(0, Array.IndexOf(styleVals, s.SubStyle));
+            b.Choice("Стиль текста", "Плашка — полупрозрачная подложка, обводка — контур букв, тень — мягкая тень", styleLabels, styleIdx, i =>
+            {
+                s.SubStyle = styleVals[i];
+                _main.OnSettingsChanged();
+            }, Ui.P(320));
+            string[] colorLabels = { "Белый", "Тёплый", "Жёлтый", "Голубой", "Зелёный" };
+            string[] colorVals = { "white", "warm", "yellow", "cyan", "green" };
+            int colorIdx = Math.Max(0, Array.IndexOf(colorVals, s.SubColor));
+            b.Choice("Цвет текста", "Цвет букв субтитров", colorLabels, colorIdx, i =>
+            {
+                s.SubColor = colorVals[i];
+                _main.OnSettingsChanged();
+            }, Ui.P(320));
+
+            b.Section("Положение и синхронизация");
+            string[] posLabels = { "Внизу", "По центру", "Вверху" };
+            string[] posVals = { "bottom", "center", "top" };
+            int posIdx = Math.Max(0, Array.IndexOf(posVals, s.SubPos));
+            b.Choice("Положение на экране", "Где показывать субтитры в кадре", posLabels, posIdx, i =>
+            {
+                s.SubPos = posVals[i];
+                _main.OnSettingsChanged();
+            }, Ui.P(240));
+
+            int delayRowH = Ui.P(10) + Ui.P(21) + Ui.P(2) + Ui.P(28) + Ui.P(8);
+            b.CustomRow(delayRowH, (top, ix, iw) =>
+            {
+                b.Label("Задержка субтитров", 13.5f, false, t.Text, ix, top + Ui.P(10), Math.Max(Ui.P(100), iw - Ui.P(90)), Ui.P(21));
+                var valLbl = b.Label(SubDelayText(s.SubDelay), 12f, true, t.Text2, ix + iw - Ui.P(90), top + Ui.P(10), Ui.P(90), Ui.P(21), ContentAlignment.MiddleRight);
+                var sl = new Slider
+                {
+                    Max = 200,
+                    Value = Math.Max(0, Math.Min(200, Math.Round((s.SubDelay + 10) * 10))),
+                    TrackHeight = Ui.Pf(4),
+                    ThumbRadius = Ui.Pf(6),
+                    Height = Ui.P(28),
+                    OpaqueBack = b.CardBg,
+                    TooltipText = "Задержка субтитров",
+                    TabStop = true
+                };
+                sl.ValueChangedWhileDragging += v =>
+                {
+                    double d = Math.Round((Math.Round(v) - 100) / 10.0, 1);
+                    valLbl.Text = SubDelayText(d);
+                };
+                sl.ValueCommitted += v =>
+                {
+                    double snapped = Math.Round(v);
+                    sl.SetValue(snapped);
+                    double d = Math.Round((snapped - 100) / 10.0, 1);
+                    valLbl.Text = SubDelayText(d);
+                    s.SubDelay = d;
+                    _main.OnSettingsChanged();
+                };
+                int sliderW = Math.Max(Ui.P(140), Math.Min(iw, Ui.P(440)));
+                sl.SetBounds(ix, top + Ui.P(10) + Ui.P(21) + Ui.P(2), sliderW, Ui.P(28));
+                b.Cont.Controls.Add(sl);
+            });
+
+            b.Section("Автозагрузка");
+            b.Toggle("Подключать субтитры из папки", "Файлы субтитров с тем же именем, что и видео", s.AutoSubs, v => { s.AutoSubs = v; _main.OnSettingsChanged(); });
+            b.Footer("Изменения сразу применяются к текущему видео · задержка помогает синхронизировать субтитры с озвучкой");
         }
 
         // ================= Tab: Онлайн-видео =================
@@ -611,6 +700,88 @@ namespace Ultra.Controls
             });
         }
 
+        // ================= Tab: Транскрибация =================
+        private static string Plural(int n, string one, string few, string many)
+        {
+            int m100 = n % 100, m10 = n % 10;
+            if (m100 >= 11 && m100 <= 14) return many;
+            if (m10 == 1) return one;
+            if (m10 >= 2 && m10 <= 4) return few;
+            return many;
+        }
+
+        private static string ModelsSummaryText()
+        {
+            TinyAsr.GetModelsStats(out int models, out long bytes);
+            const string bundled = "Английская, русская и украинская модели встроены в Ultra и работают сразу после установки.";
+            if (models <= 0 && bytes <= 0)
+                return bundled + " Модели для остальных языков скачаются автоматически при первом распознавании.";
+            string size = bytes > 0 ? " · " + TinyAsr.FormatSize(bytes) : "";
+            return "Дополнительно загружено: " + models + " " + Plural(models, "модель", "модели", "моделей") + size +
+                   ". " + bundled + " После удаления дополнительные модели скачаются заново при необходимости.";
+        }
+
+        private static string CacheSummaryText()
+        {
+            TinyAsr.GetCacheStats(out int files, out long bytes);
+            if (files <= 0) return "Кеш пуст";
+            return files + " " + Plural(files, "файл", "файла", "файлов") + " · " + TinyAsr.FormatSize(bytes);
+        }
+
+        private void BuildTranscribe(Settings s, Theme t, Builder b)
+        {
+            b.Section("Распознавание речи");
+            b.Toggle("Разбивать текст на абзацы", "Смысловые абзацы в длинных расшифровках (модель tinypar, ≈700 КБ)", s.TranscribePara, v =>
+            {
+                s.TranscribePara = v;
+                _main.OnSettingsChanged();
+            });
+            DangerRow(b, t, _armModels, "Удалить дополнительные модели", ModelsSummaryText(), () =>
+            {
+                long freed = TinyAsr.ClearModels();
+                _main.Toast("Дополнительные модели удалены: освобождено " + TinyAsr.FormatSize(freed));
+                Rebuild();
+            });
+
+            b.Section("Кеш расшифровок");
+            b.Toggle("Автоматически очищать кеш", "Удалять расшифровки старше 7 дней при запуске Ultra и перед новым распознаванием", s.TranscribeAutoClean, v =>
+            {
+                s.TranscribeAutoClean = v;
+                _main.OnSettingsChanged();
+            });
+            string cacheSub = CacheSummaryText();
+            string cachePath = TinyAsr.CacheDir;
+            int rowH = Ui.P(10) + Ui.P(21) + Ui.P(2) + Ui.P(18) + Ui.P(2) + Ui.P(18) + Ui.P(10);
+            b.CustomRow(rowH, (top, ix, iw) =>
+            {
+                int y = top + Ui.P(10);
+                b.Label("Папка кеша", 13.5f, false, t.Text, ix, y, Math.Max(Ui.P(80), iw - Ui.P(130)), Ui.P(21));
+                var lnkOpen = new LinkEx { Text = "Открыть папку" };
+                lnkOpen.SetBounds(ix + iw - Ui.P(130), y, Ui.P(130), Ui.P(21));
+                lnkOpen.Click += (s2, e2) =>
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(TinyAsr.CacheDir);
+                        System.Diagnostics.Process.Start("explorer.exe", "\"" + TinyAsr.CacheDir + "\"");
+                    }
+                    catch { }
+                };
+                b.Cont.Controls.Add(lnkOpen);
+                y += Ui.P(21) + Ui.P(2);
+                b.Label(cacheSub, 12f, false, t.Text2, ix, y, iw, Ui.P(18));
+                y += Ui.P(18) + Ui.P(2);
+                b.Label(cachePath, 11.5f, false, t.Text3, ix, y, iw, Ui.P(18), ContentAlignment.MiddleLeft, ellipsis: true);
+            });
+            DangerRow(b, t, _armCache, "Очистить кеш расшифровок", "Удалить все сохранённые расшифровки (SRT и TXT) из папки кеша. Файлы, которые вы сохранили в свои папки, останутся.", () =>
+            {
+                long freed = TinyAsr.ClearCache();
+                _main.Toast("Кеш очищен: освобождено " + TinyAsr.FormatSize(freed));
+                Rebuild();
+            });
+            b.Footer("TinyASR · распознавание речи выполняется локально на этом компьютере");
+        }
+
         // ================= Tab: Данные =================
         private void BuildData(Settings s, Theme t, Builder b)
         {
@@ -666,7 +837,10 @@ namespace Ultra.Controls
                 btn.Click += (s2, e2) => ArmClick(a, onConfirm);
                 b.Cont.Controls.Add(btn);
                 a.Btn = btn;
-                if (a == _armHistory) _btnClearHistory = btn; else _btnReset = btn;
+                if (a == _armHistory) _btnClearHistory = btn;
+                else if (a == _armReset) _btnReset = btn;
+                else if (a == _armModels) _btnModels = btn;
+                else if (a == _armCache) _btnCache = btn;
             });
         }
 

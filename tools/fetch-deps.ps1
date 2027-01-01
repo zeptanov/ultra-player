@@ -27,4 +27,29 @@ if (-not (Test-Path "$dist\yt-dlp\yt-dlp.exe")) {
 }
 
 Copy-Item "$native\libmpv-2.dll" "$dist\libmpv-2.dll" -Force
-Write-Host "Dependencies ready: native\libmpv-2.dll, dist\Ultra\yt-dlp\yt-dlp.exe"
+
+# TinyASR (распознавание речи, локальный self-built libtinyasr v10)
+if (Test-Path "$native\tinyasr.dll") { Copy-Item "$native\tinyasr.dll" "$dist\tinyasr.dll" -Force }
+else { Write-Warning "native\tinyasr.dll не найден — транскрибация речи будет недоступна" }
+
+# TinyASR: встроенные модели (английский, русский, украинский + VAD/LID/разбивка на абзацы).
+# Скачиваются один раз с Hugging Face (TelegramMessenger/TinyASR) и кладутся в установщик.
+$models = Join-Path $native "models"
+New-Item -ItemType Directory -Force -Path $models, "$dist\models" | Out-Null
+$modelFiles = @("en-ru-uk.tzf", "silero_vad.onnx", "tinylid.bin", "tinypar.tpar")
+foreach ($name in $modelFiles) {
+    $dst = Join-Path $models $name
+    if (-not (Test-Path $dst)) {
+        $url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/$name.gz"
+        Write-Host "Downloading TinyASR model $name"
+        $gz = "$dst.gz"
+        Invoke-WebRequest -Uri $url -OutFile $gz
+        $in = [System.IO.File]::OpenRead($gz)
+        $out = [System.IO.File]::Create($dst)
+        $gzs = New-Object System.IO.Compression.GZipStream($in, [System.IO.Compression.CompressionMode]::Decompress)
+        try { $gzs.CopyTo($out) } finally { $gzs.Dispose(); $out.Dispose(); $in.Dispose() }
+        Remove-Item $gz -Force
+    }
+    Copy-Item $dst "$dist\models\$name" -Force
+}
+Write-Host "Dependencies ready: native\libmpv-2.dll, dist\Ultra\yt-dlp\yt-dlp.exe, dist\Ultra\tinyasr.dll, dist\Ultra\models\*"
