@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -237,15 +238,41 @@ namespace Ultra.UI
             }
         }
 
+        // Retired GDI+ objects: a control may still reference an old cached Font in its Font property
+        // (e.g. an open dialog or popup) when a theme/DPI change clears the caches. Instead of leaking
+        // them forever (or disposing them too early and crashing GDI+), keep a few generations and
+        // dispose only the oldest ones, by which time all live controls have re-fetched new resources.
+        private static readonly List<Tuple<DateTime, List<IDisposable>>> Retired = new List<Tuple<DateTime, List<IDisposable>>>();
+        private const int RetiredGenerations = 2;
+        private const double RetiredMinAgeSeconds = 30;
+
         public static void ResetCaches()
         {
-            // Do not Dispose the old objects: controls may still reference them in their Font/BackColor
-            // properties. On a DPI or style change we only drop the cache so new lookups create new resources.
-            lock (FontCache) FontCache.Clear();
-            lock (MonoCache) MonoCache.Clear();
-            lock (BrushCache) BrushCache.Clear();
-            lock (PenCache) PenCache.Clear();
-            Ico.ResetCache();
+            var old = new List<IDisposable>();
+            lock (FontCache) { old.AddRange(FontCache.Values); FontCache.Clear(); }
+            lock (MonoCache) { old.AddRange(MonoCache.Values); MonoCache.Clear(); }
+            lock (BrushCache) { old.AddRange(BrushCache.Values); BrushCache.Clear(); }
+            lock (PenCache) { old.AddRange(PenCache.Values); PenCache.Clear(); }
+            old.AddRange(Ico.TakeCache());
+            lock (Retired)
+            {
+                Retired.Add(Tuple.Create(DateTime.UtcNow, old));
+                var now = DateTime.UtcNow;
+                while (Retired.Count > 0 && Retired.Count > RetiredGenerations &&
+                       (now - Retired[0].Item1).TotalSeconds >= RetiredMinAgeSeconds)
+                {
+                    var bucket = Retired[0].Item2;
+                    Retired.RemoveAt(0);
+                    foreach (var d in bucket) { try { d.Dispose(); } catch { } }
+                }
+                // Hard cap: never retain an unbounded number of generations even during rapid toggling.
+                while (Retired.Count > 8)
+                {
+                    var bucket = Retired[0].Item2;
+                    Retired.RemoveAt(0);
+                    foreach (var d in bucket) { try { d.Dispose(); } catch { } }
+                }
+            }
         }
 
         /// <summary>Returns a cached font (px in DIPs). Do not dispose the returned object.
@@ -440,9 +467,15 @@ namespace Ultra.UI
             }
         }
 
-        public static void ResetCache()
+        /// <summary>Empties the glyph-font cache and hands the old fonts to Ui.ResetCaches for safe disposal.</summary>
+        internal static List<Font> TakeCache()
         {
-            lock (FontCache) FontCache.Clear();
+            lock (FontCache)
+            {
+                var old = new List<Font>(FontCache.Values);
+                FontCache.Clear();
+                return old;
+            }
         }
 
         /// <summary>Returns a cached glyph font. Do not dispose the returned object.</summary>

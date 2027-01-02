@@ -105,10 +105,16 @@ namespace Ultra.Controls
             _updateError = "";
             RefreshUpdateUi();
             var info = _updateInfo;
-            string dir = Path.Combine(Path.GetTempPath(), "UltraUpdate");
+            // Fresh per-attempt directory under %TEMP%: avoids predictable-name file squatting and
+            // collisions with a previous installer that is still running or locked.
+            string dir = Path.Combine(Path.GetTempPath(), "UltraUpdate", Guid.NewGuid().ToString("N"));
             try { Directory.CreateDirectory(dir); } catch { }
-            string name = string.IsNullOrEmpty(info.AssetName) ? "Ultra-Setup.exe" : info.AssetName;
+            string name;
+            try { name = Path.GetFileName(info.AssetName ?? ""); } catch { name = ""; }
+            if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) name = "Ultra-Setup.exe";
             string dest = Path.Combine(dir, name);
+            if (!dest.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                dest = Path.Combine(dir, "Ultra-Setup.exe");
             var cts = new CancellationTokenSource();
             _updateCts = cts;
             Task.Run(() =>
@@ -122,17 +128,23 @@ namespace Ultra.Controls
                         PostToUi(RefreshUpdateUi);
                     }
                 }, cts.Token, out err);
+                bool cancelled = cts.IsCancellationRequested;
+                if (ok && !cancelled) ok = Updates.IsValidInstaller(dest, out err);
+                else if (ok) { err = "Отменено"; ok = false; }
                 PostToUi(() =>
                 {
                     _updateDownloading = false;
-                    if (_updateCts == cts) _updateCts = null;
+                    if (_updateCts == cts) { _updateCts = null; try { cts.Dispose(); } catch { } }
                     if (!ok)
                     {
                         _updateError = err ?? "ошибка загрузки";
-                        if (!cts.IsCancellationRequested) Toast("Не удалось скачать обновление");
+                        try { if (File.Exists(dest)) File.Delete(dest); } catch { }
+                        try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+                        if (!cancelled && !_exiting) Toast("Не удалось скачать обновление");
                         RefreshUpdateUi();
                         return;
                     }
+                    if (_exiting) { try { File.Delete(dest); } catch { } return; }
                     _updatePercent = 100;
                     LaunchUpdateInstaller(dest);
                 });
@@ -143,6 +155,25 @@ namespace Ultra.Controls
         {
             try
             {
+                if (_exiting) return;
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                {
+                    _updateDownloading = false;
+                    _updateError = "Файл установщика не найден.";
+                    RefreshUpdateUi();
+                    return;
+                }
+                // The file was already validated (PE header, size, Authenticode when signed) on the
+                // background thread after download; avoid running WinVerifyTrust on the UI thread.
+                if (new FileInfo(path).Length < 512)
+                {
+                    _updateDownloading = false;
+                    _updateError = "Файл установщика повреждён.";
+                    try { File.Delete(path); } catch { }
+                    RefreshUpdateUi();
+                    Toast("Не удалось проверить установщик");
+                    return;
+                }
                 _updateInstalling = true;
                 RefreshUpdateUi();
                 Perf.Mark("update installer launch: " + path);
@@ -160,6 +191,7 @@ namespace Ultra.Controls
             catch (Exception ex)
             {
                 _updateInstalling = false;
+                _updateDownloading = false;
                 _updateError = ex.Message;
                 RefreshUpdateUi();
                 Toast("Не удалось запустить установщик");

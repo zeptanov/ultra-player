@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -12,18 +14,62 @@ namespace Ultra.Core
 {
     /// <summary>
     /// Local control channel for automation (MCP server, scripts): a line-delimited JSON request/response
-    /// over a named pipe. Enabled by default (Settings.McpServer, switchable in Settings → Окно и Проводник)
-    /// or forced with ULTRA_MCP=1 / ULTRA_MCP=0 for an isolated profile. Only the same Windows user can connect.
+    /// over a named pipe. Disabled by default (Settings.McpServer, switchable in Settings → Окно и Проводник)
+    /// or forced with ULTRA_MCP=1 / ULTRA_MCP=0 for an isolated profile. The pipe ACL is restricted to the
+    /// current Windows user.
     /// Request:  {"id":1,"cmd":"status"}\n
     /// Response: {"id":1,"ok":true,"result":{...}}\n   or   {"id":1,"ok":false,"error":"..."}\n
     /// </summary>
     internal sealed class McpServer
     {
         private const string PipePrefix = "UltraMediaPlayer.Mcp";
+        private const int MaxRequestChars = 64 * 1024;
+        private const int MaxJsonChars = 1024 * 1024;
         private static Thread _thread;
         private static volatile bool _run;
         private static NamedPipeServerStream _listener;
+        private static NamedPipeServerStream _active;
         private static readonly object _gate = new object();
+
+        /// <summary>Pipe ACL that grants full control to the current user only. Returns null when the SID is unavailable.</summary>
+        internal static PipeSecurity CreateUserPipeSecurity()
+        {
+            try
+            {
+                var sid = WindowsIdentity.GetCurrent().User;
+                if (sid == null) return null;
+                var ps = new PipeSecurity();
+                ps.AddAccessRule(new PipeAccessRule(sid, PipeAccessRights.FullControl, AccessControlType.Allow));
+                return ps;
+            }
+            catch { return null; }
+        }
+
+        private static NamedPipeServerStream CreatePipe()
+        {
+            var security = CreateUserPipeSecurity();
+            return security != null
+                ? new NamedPipeServerStream(PipeName(), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None, 0, 0, security)
+                : new NamedPipeServerStream(PipeName(), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None);
+        }
+
+        /// <summary>Reads one line without letting a client send an unbounded string. Returns null at EOF.</summary>
+        private static string ReadLineLimited(TextReader reader, int maxChars, out bool tooLong)
+        {
+            tooLong = false;
+            var sb = new StringBuilder(Math.Min(256, maxChars));
+            bool any = false;
+            int c;
+            while ((c = reader.Read()) >= 0)
+            {
+                any = true;
+                if (c == '\n') break;
+                if (c == '\r') continue;
+                if (sb.Length < maxChars) sb.Append((char)c);
+                else tooLong = true;
+            }
+            return any ? sb.ToString() : null;
+        }
 
         public static bool IsEnabled
         {
@@ -69,17 +115,21 @@ namespace Ultra.Core
         private static void Stop()
         {
             Thread t;
-            NamedPipeServerStream s;
+            NamedPipeServerStream s, active;
             lock (_gate)
             {
                 if (!_run) return;
                 _run = false;
                 t = _thread; _thread = null;
                 s = _listener;
+                active = _active;
+                _listener = null;
+                _active = null;
             }
-            // Closing the pending instance releases WaitForConnection so the loop exits and the
-            // pipe disappears immediately when the toggle is switched off.
+            // Closing the pending/active instances releases WaitForConnection/ReadLine so the loop
+            // exits and the pipe disappears immediately when the toggle is switched off.
             try { if (s != null) s.Dispose(); } catch { }
+            try { if (active != null) active.Dispose(); } catch { }
             try { if (t != null && t != Thread.CurrentThread) t.Join(1500); } catch { }
         }
 
@@ -93,7 +143,7 @@ namespace Ultra.Core
                 NamedPipeServerStream server = null;
                 try
                 {
-                    server = new NamedPipeServerStream(PipeName(), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.None);
+                    server = CreatePipe();
                     lock (_gate)
                     {
                         if (!_run) { server.Dispose(); break; }
@@ -104,15 +154,23 @@ namespace Ultra.Core
                     {
                         if (!_run) break;
                         _listener = null;
+                        _active = server;
                     }
                     using (var sr = new StreamReader(server, new UTF8Encoding(false), false, 65536, true))
                     using (var sw = new StreamWriter(server, new UTF8Encoding(false), 65536, true) { AutoFlush = true })
                     {
-                        string line;
-                        while ((line = sr.ReadLine()) != null)
+                        while (_run)
                         {
+                            string line = ReadLineLimited(sr, MaxRequestChars, out bool tooLong);
+                            if (line == null) break;
+                            if (tooLong)
+                            {
+                                sw.WriteLine(Error(new JavaScriptSerializer { MaxJsonLength = MaxJsonChars }, null, "request too large"));
+                                break;
+                            }
                             if (line.Trim().Length == 0) continue;
                             string resp = Handle(line);
+                            if (!_run) break;
                             sw.WriteLine(resp);
                         }
                     }
@@ -124,8 +182,12 @@ namespace Ultra.Core
                 }
                 finally
                 {
+                    lock (_gate)
+                    {
+                        if (ReferenceEquals(_listener, server)) _listener = null;
+                        if (ReferenceEquals(_active, server)) _active = null;
+                    }
                     try { if (server != null) server.Dispose(); } catch { }
-                    lock (_gate) { if (ReferenceEquals(_listener, server)) _listener = null; }
                 }
             }
         }
@@ -133,7 +195,7 @@ namespace Ultra.Core
         /// <summary>Handles one JSON request line. Runs on the pipe thread; UI work is marshalled to the UI thread.</summary>
         private static string Handle(string line)
         {
-            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            var ser = new JavaScriptSerializer { MaxJsonLength = MaxJsonChars };
             string id = null;
             try
             {

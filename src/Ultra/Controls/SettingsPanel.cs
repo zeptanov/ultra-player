@@ -289,24 +289,24 @@ namespace Ultra.Controls
                 new[] { "Ultra", "Монохром" }, s.Style == "strofy" ? 1 : 0, i =>
                 {
                     s.Style = i == 1 ? "strofy" : "ultra";
-                    _main.OnSettingsChanged();
+                    _main.OnSettingsChanged(false); // avoid double rebuild: Rebuild() follows below
                     Rebuild();
                 });
             b.Choice("Тема", "Тёмное или светлое оформление", new[] { "Тёмная", "Светлая" }, s.Theme == "light" ? 1 : 0, i =>
             {
-                _main.SwitchTheme(i != 1);
+                _main.SwitchTheme(i != 1, false); // Rebuild() follows below
                 Rebuild();
             });
             if (!t.Strofy)
             {
                 b.Section("Цвет");
-                b.Accent("Акцент", s.Accent, name => { s.Accent = name; _main.OnSettingsChanged(); Rebuild(); });
+                b.Accent("Акцент", s.Accent, name => { s.Accent = name; _main.OnSettingsChanged(false); Rebuild(); });
             }
             b.Section("Скорость");
             b.Toggle("Лёгкий режим", "Без анимаций и фоновой обработки обложек", s.LiteMode, v =>
             {
                 s.LiteMode = v;
-                _main.OnSettingsChanged();
+                _main.OnSettingsChanged(false);
                 Rebuild();
             });
 

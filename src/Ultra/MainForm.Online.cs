@@ -33,7 +33,9 @@ namespace Ultra.Controls
             if (string.IsNullOrWhiteSpace(s)) return false;
             s = s.Trim();
             if (!SchemeRe.IsMatch(s)) return false;
-            return Uri.TryCreate(s, UriKind.Absolute, out var u) && !string.IsNullOrEmpty(u.Host);
+            // Only web links are accepted: file://, javascript: and custom schemes are rejected.
+            if (!Uri.TryCreate(s, UriKind.Absolute, out var u) || string.IsNullOrEmpty(u.Host)) return false;
+            return u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps;
         }
 
         private static bool LooksLikeDirectMediaUrl(string url)

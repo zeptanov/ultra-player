@@ -33,7 +33,6 @@ namespace Ultra.Controls
         private readonly Dictionary<string, Bitmap> _coverCache = new Dictionary<string, Bitmap>();
         private string _compactTitle = "", _compactArtist = "";
         private readonly object _metaLock = new object();
-        private readonly System.Collections.Generic.Dictionary<string, Task<MediaMeta>> _metaTasks = new System.Collections.Generic.Dictionary<string, Task<MediaMeta>>(StringComparer.OrdinalIgnoreCase);
         private DateTime _lastPosSave = DateTime.MinValue;
         private bool _pendingStartToast;
         private double _pendingStartSec;
@@ -93,12 +92,14 @@ namespace Ultra.Controls
 
         public void PostToUi(Action a)
         {
-            if (_exiting || IsDisposed) return;
+            if (a == null || _exiting || IsDisposed) return;
             try
             {
-                if (IsHandleCreated) BeginInvoke(a);
+                if (IsHandleCreated && !IsDisposed) { BeginInvoke(a); return; }
             }
-            catch { }
+            catch { return; }
+            // No window handle yet (early startup) and already on the UI thread: run inline.
+            if (!InvokeRequired && !IsDisposed) { try { a(); } catch { } }
         }
 
         // ================= Opening local files =================
@@ -195,9 +196,13 @@ namespace Ultra.Controls
                 // HLS manifests vs M3U8 playlist: read the head
                 try
                 {
+                    // Read only the beginning: a playlist/manifest can be large and reading it whole
+                    // just to look for two markers wastes memory and time.
                     using (var sr = new StreamReader(path))
                     {
-                        string head = sr.ReadToEnd();
+                        var buf = new char[64 * 1024];
+                        int n = sr.Read(buf, 0, buf.Length);
+                        string head = n > 0 ? new string(buf, 0, n) : "";
                         return !head.Contains("#EXT-X-TARGETDURATION") && !head.Contains("#EXTINF:");
                     }
                 }
@@ -563,10 +568,6 @@ namespace Ultra.Controls
             _lastPosSave = DateTime.Now;
             RefreshQueueUi();
         }
-
-        private SignalParams _signals;
-
-        private struct SignalParams { }
 
         private DateTime _loadStartedAt;
         private bool _pendingIsStream;

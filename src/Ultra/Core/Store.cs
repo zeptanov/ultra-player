@@ -29,21 +29,34 @@ namespace Ultra.Core
         private static string PositionsPath => Path.Combine(Settings.Current.DataDir, "positions.json");
         private static string DurationsPath => Path.Combine(Settings.Current.DataDir, "durations.json");
 
+        private const int MaxJsonChars = 4 * 1024 * 1024;
+        private const long MaxFileBytes = 8 * 1024 * 1024;
+
+        private static string ReadJsonLimited(string path)
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists || fi.Length <= 0 || fi.Length > MaxFileBytes) return null;
+            return File.ReadAllText(path, Encoding.UTF8);
+        }
+
         public static void Load()
         {
             lock (Sync)
             {
                 try
                 {
-                    var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                    if (File.Exists(RecentPath))
-                        Recent = ser.Deserialize<List<RecentEntry>>(File.ReadAllText(RecentPath, Encoding.UTF8)) ?? new List<RecentEntry>();
-                    if (File.Exists(PositionsPath))
-                        Positions = new Dictionary<string, double>(ser.Deserialize<Dictionary<string, double>>(File.ReadAllText(PositionsPath, Encoding.UTF8)) ?? new Dictionary<string, double>(), StringComparer.OrdinalIgnoreCase);
-                    if (File.Exists(DurationsPath))
-                        Durations = new Dictionary<string, double>(ser.Deserialize<Dictionary<string, double>>(File.ReadAllText(DurationsPath, Encoding.UTF8)) ?? new Dictionary<string, double>(), StringComparer.OrdinalIgnoreCase);
+                    var ser = new JavaScriptSerializer { MaxJsonLength = MaxJsonChars };
+                    string txt = ReadJsonLimited(RecentPath);
+                    if (txt != null)
+                        Recent = ser.Deserialize<List<RecentEntry>>(txt) ?? new List<RecentEntry>();
+                    txt = ReadJsonLimited(PositionsPath);
+                    if (txt != null)
+                        Positions = new Dictionary<string, double>(ser.Deserialize<Dictionary<string, double>>(txt) ?? new Dictionary<string, double>(), StringComparer.OrdinalIgnoreCase);
+                    txt = ReadJsonLimited(DurationsPath);
+                    if (txt != null)
+                        Durations = new Dictionary<string, double>(ser.Deserialize<Dictionary<string, double>>(txt) ?? new Dictionary<string, double>(), StringComparer.OrdinalIgnoreCase);
                 }
-                catch { }
+                catch (Exception ex) { Settings.LogError("store load failed", ex); }
             }
         }
 
@@ -53,10 +66,10 @@ namespace Ultra.Core
             {
                 try
                 {
-                    var ser = new JavaScriptSerializer();
+                    var ser = new JavaScriptSerializer { MaxJsonLength = MaxJsonChars };
                     Settings.AtomicWrite(RecentPath, ser.Serialize(Recent));
                 }
-                catch { }
+                catch (Exception ex) { Settings.LogError("recent save failed", ex); }
             }
         }
 
@@ -66,11 +79,11 @@ namespace Ultra.Core
             {
                 try
                 {
-                    var ser = new JavaScriptSerializer();
+                    var ser = new JavaScriptSerializer { MaxJsonLength = MaxJsonChars };
                     Settings.AtomicWrite(PositionsPath, ser.Serialize(Positions));
                     Settings.AtomicWrite(DurationsPath, ser.Serialize(Durations));
                 }
-                catch { }
+                catch (Exception ex) { Settings.LogError("positions save failed", ex); }
             }
         }
 

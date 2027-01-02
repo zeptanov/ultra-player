@@ -115,6 +115,11 @@ namespace Ultra.Controls
             {
                 try
                 {
+                    // Progress callbacks can fire very frequently (per decoded chunk); coalesce UI posts so the
+                    // message queue is not flooded, while still updating immediately on a stage change.
+                    long lastUiPost = 0;
+                    string lastStage = null;
+                    var postClock = System.Diagnostics.Stopwatch.StartNew();
                     var res = TinyAsr.Transcribe(source, lang, paragraphs,
                         p =>
                         {
@@ -124,6 +129,11 @@ namespace Ultra.Controls
                             if (!string.IsNullOrEmpty(p.PreviewText)) job.PreviewText = p.PreviewText;
                             job.Words = p.Words;
                             if (p.WordList != null) job.WordList = p.WordList;
+                            long nowMs = postClock.ElapsedMilliseconds;
+                            bool stageChanged = !string.Equals(lastStage, job.Stage, StringComparison.Ordinal);
+                            if (!stageChanged && lastUiPost != 0 && nowMs - lastUiPost < 120) return;
+                            lastUiPost = nowMs;
+                            lastStage = job.Stage;
                             PostToUi(() =>
                             {
                                 if (_transcribeJob != job) return;
@@ -235,10 +245,27 @@ namespace Ultra.Controls
                 }
                 bool useB = !first && string.Equals(_liveSubPath, pathA, StringComparison.OrdinalIgnoreCase);
                 string path = useB ? pathB : pathA;
-                string tmp = path + ".tmp";
-                File.WriteAllText(tmp, srt, new UTF8Encoding(true));
-                try { if (File.Exists(path)) File.Delete(path); } catch { }
-                File.Move(tmp, path);
+                string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(tmp, srt, new UTF8Encoding(true));
+                    try
+                    {
+                        if (File.Exists(path)) File.Replace(tmp, path, null);
+                        else File.Move(tmp, path);
+                    }
+                    catch
+                    {
+                        // mpv may hold the previous file without FileShare.Delete for Replace; fall back to
+                        // delete + move (same behaviour as before, but the temp name is unique per write).
+                        if (File.Exists(path)) File.Delete(path);
+                        File.Move(tmp, path);
+                    }
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
                 int oldId = _liveSubId;
                 int newId = Player.LoadSubtitleSelect(path);
                 if (first || newId >= 0)
@@ -267,6 +294,13 @@ namespace Ultra.Controls
                 string a = Path.Combine(TinyAsr.CacheDir, key + ".live.srt");
                 string b = Path.Combine(TinyAsr.CacheDir, key + ".live.b.srt");
                 TryDelete(a + ".tmp"); TryDelete(b + ".tmp");
+                // Unique per-write temp files from interrupted writes (<name>.<guid>.tmp).
+                try
+                {
+                    if (Directory.Exists(TinyAsr.CacheDir))
+                        foreach (var f in Directory.GetFiles(TinyAsr.CacheDir, key + ".live*.tmp")) TryDelete(f);
+                }
+                catch { }
                 TryDelete(a); TryDelete(b);
             }
             catch { }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -127,12 +128,17 @@ namespace Ultra.Core
                 var psi = new ProcessStartInfo
                 {
                     FileName = path, Arguments = "--version", UseShellExecute = false, RedirectStandardOutput = true,
-                    RedirectStandardError = true, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+                    RedirectStandardError = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8
                 };
                 using (var p = Process.Start(psi))
                 {
-                    string ver = p.StandardOutput.ReadToEnd().Trim();
+                    // Consume stdout asynchronously so WaitForExit cannot deadlock on a full pipe,
+                    // and never wait indefinitely for a hung/malicious executable.
+                    var outTask = p.StandardOutput.ReadToEndAsync();
                     if (!p.WaitForExit(20000)) { try { p.Kill(); } catch { } return false; }
+                    if (!outTask.Wait(2000)) return false;
+                    string ver = (outTask.Result ?? "").Trim();
+                    if (ver.Length > 200) ver = ver.Substring(0, 200);
                     return p.ExitCode == 0 && VersionRe.IsMatch(ver);
                 }
             }
@@ -170,12 +176,15 @@ namespace Ultra.Core
                 var psi = new ProcessStartInfo
                 {
                     FileName = path, Arguments = "--version", UseShellExecute = false, RedirectStandardOutput = true,
-                    RedirectStandardError = true, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8
+                    RedirectStandardError = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8
                 };
                 using (var p = Process.Start(psi))
                 {
-                    string ver = p.StandardOutput.ReadToEnd().Trim();
-                    p.WaitForExit(15000);
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return null; }
+                    if (!outTask.Wait(2000)) return null;
+                    string ver = (outTask.Result ?? "").Trim();
+                    if (ver.Length > 200) ver = ver.Substring(0, 200);
                     return ver;
                 }
             }
@@ -188,6 +197,7 @@ namespace Ultra.Core
             error = null;
             try
             {
+                try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch { }
                 var req = (HttpWebRequest)WebRequest.Create("https://github.com/yt-dlp/yt-dlp/releases/latest");
                 req.AllowAutoRedirect = false;
                 req.Timeout = 15000;
@@ -209,35 +219,68 @@ namespace Ultra.Core
 
         /// <summary>Downloads the latest yt-dlp.exe, verifies it launches and reports a version, then swaps it in atomically.
         /// On failure the working version stays intact.</summary>
+        private const long MaxToolBytes = 512L * 1024 * 1024;
+
+        /// <summary>HTTPS download into dest with size cap and cooperative cancellation (aborts the request).</summary>
+        private static void DownloadFile(string url, string dest, long maxBytes, CancellationToken ct)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "Ultra/" + Settings.AppVersion;
+            req.Timeout = 20000;
+            req.ReadWriteTimeout = 30000;
+            req.AllowAutoRedirect = true;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                using (ct.Register(() => { try { req.Abort(); } catch { } }))
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var src = resp.GetResponseStream())
+                using (var fs = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+                {
+                    if (resp.ContentLength > maxBytes) throw new InvalidOperationException("Файл слишком большой.");
+                    var buf = new byte[1 << 16];
+                    long total = 0;
+                    int n;
+                    while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        total += n;
+                        if (total > maxBytes) throw new InvalidOperationException("Файл слишком большой.");
+                        fs.Write(buf, 0, n);
+                    }
+                }
+                ct.ThrowIfCancellationRequested();
+            }
+            catch (Exception) when (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ct);
+            }
+        }
+
         public bool Update(Action<string> progress, out string newVersion, out string error, CancellationToken ct = default)
         {
             newVersion = null; error = null;
+            string tmp = null;
             try
             {
                 progress?.Invoke("Проверка версии…");
                 string latest = GetLatestVersion(out error);
                 if (latest == null) return false;
                 string current = GetVersion();
-                if (current == latest && !ExistsRecentCorruptionCheck()) { newVersion = latest; return true; }
+                if (current == latest) { newVersion = latest; return true; }
 
                 progress?.Invoke($"Загрузка {latest}…");
-                string tmp = ToolPath + ".download";
-                TryDelete(tmp);
+                tmp = ToolPath + "." + Guid.NewGuid().ToString("N") + ".download";
                 string url = $"https://github.com/yt-dlp/yt-dlp/releases/download/{latest}/yt-dlp.exe";
-                using (var wc = new TimeoutWebClient())
-                {
-                    wc.Headers.Add("User-Agent", "Ultra/1.0");
-                    wc.DownloadFile(url, tmp);
-                }
-                ct.ThrowIfCancellationRequested();
+                DownloadFile(url, tmp, MaxToolBytes, ct);
                 progress?.Invoke("Проверка файла…");
                 if (!VerifyExe(tmp))
                 {
-                    TryDelete(tmp);
                     error = "Загруженный файл повреждён или не запускается. Текущая версия оставлена без изменений.";
                     return false;
                 }
                 ReplaceWithBackup(tmp);
+                tmp = null; // moved into place
                 newVersion = GetVersion();
                 if (newVersion == null)
                 {
@@ -251,9 +294,38 @@ namespace Ultra.Core
             }
             catch (OperationCanceledException) { error = "Отменено."; return false; }
             catch (Exception ex) { error = "Ошибка обновления: " + ex.Message; return false; }
+            finally { if (tmp != null) TryDelete(tmp); }
         }
 
-        private bool ExistsRecentCorruptionCheck() => false;
+        private static bool IsValidZip(string path)
+        {
+            try
+            {
+                using (var z = ZipFile.OpenRead(path)) return z.Entries.Count > 0;
+            }
+            catch { return false; }
+        }
+
+        private static bool VerifyFfmpeg(string path)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = path, Arguments = "-version", UseShellExecute = false, RedirectStandardOutput = true,
+                    RedirectStandardError = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8
+                };
+                using (var p = Process.Start(psi))
+                {
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return false; }
+                    if (!outTask.Wait(2000)) return false;
+                    string outp = outTask.Result ?? "";
+                    return p.ExitCode == 0 && outp.IndexOf("ffmpeg version", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch { return false; }
+        }
 
         public string Rollback(out string error)
         {
@@ -262,8 +334,7 @@ namespace Ultra.Core
             {
                 string bak = ToolPath + ".bak";
                 if (!File.Exists(bak)) { error = "Предыдущая версия не найдена."; return null; }
-                string tmpOld = ToolPath + ".cur";
-                TryDelete(tmpOld);
+                string tmpOld = ToolPath + "." + Guid.NewGuid().ToString("N") + ".cur";
                 if (File.Exists(ToolPath)) File.Move(ToolPath, tmpOld);
                 File.Move(bak, ToolPath);
                 if (!VerifyExe(ToolPath))
@@ -279,21 +350,12 @@ namespace Ultra.Core
             catch (Exception ex) { error = ex.Message; return null; }
         }
 
-        private sealed class TimeoutWebClient : WebClient
-        {
-            protected override WebRequest GetWebRequest(Uri address)
-            {
-                var r = base.GetWebRequest(address);
-                if (r != null) r.Timeout = 60000;
-                return r;
-            }
-        }
-
         /// <summary>Downloads FFmpeg (gyan.dev release-essentials, packaged in libmpv-bundled 7z? no: official zip) into the tool dir.
         /// Uses the official gyan.dev distribution zip and 7zr is not available, so we rely on a tiny embedded zip extractor.</summary>
         public bool InstallFfmpeg(int qualityIndex, Action<string> progress, out string error, CancellationToken ct = default)
         {
             error = null;
+            string zipPath = null;
             try
             {
                 progress?.Invoke("Загрузка FFmpeg…");
@@ -302,15 +364,20 @@ namespace Ultra.Core
                     "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
                     "https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip"
                 };
-                string zipPath = Path.Combine(Path.GetTempPath(), "ultra-ffmpeg.zip");
+                // Unique temp file: concurrent installs / leftovers from a crashed run cannot collide.
+                zipPath = Path.Combine(Path.GetTempPath(), "ultra-ffmpeg-" + Guid.NewGuid().ToString("N") + ".zip");
                 Exception last = null;
                 foreach (var url in urls)
                 {
+                    ct.ThrowIfCancellationRequested();
                     try
                     {
-                        using (var wc = new TimeoutWebClient()) { wc.DownloadFile(url, zipPath); }
+                        TryDelete(zipPath);
+                        DownloadFile(url, zipPath, MaxToolBytes, ct);
+                        if (!IsValidZip(zipPath)) throw new InvalidDataException("архив повреждён");
                         last = null; break;
                     }
+                    catch (OperationCanceledException) { throw; }
                     catch (Exception ex) { last = ex; }
                 }
                 if (last != null) { error = "Не удалось загрузить FFmpeg: " + last.Message; return false; }
@@ -318,14 +385,21 @@ namespace Ultra.Core
                 progress?.Invoke("Распаковка…");
                 string dest = Path.Combine(ToolDir, "ffmpeg");
                 ZipExtract.ExtractZip(zipPath, dest, entry => entry.EndsWith("ffmpeg.exe", StringComparison.OrdinalIgnoreCase), ct);
-                TryDelete(zipPath);
                 string found = Directory.GetFiles(dest, "ffmpeg.exe", SearchOption.AllDirectories).FirstOrDefault();
                 if (found == null) { error = "В архиве не найден ffmpeg.exe."; return false; }
+                progress?.Invoke("Проверка FFmpeg…");
+                if (!VerifyFfmpeg(found))
+                {
+                    try { Directory.Delete(dest, true); } catch { }
+                    error = "Загруженный FFmpeg не запускается. Установка отменена.";
+                    return false;
+                }
                 FfmpegPath = found;
                 return true;
             }
             catch (OperationCanceledException) { error = "Отменено."; return false; }
             catch (Exception ex) { error = "Не удалось установить FFmpeg: " + ex.Message; return false; }
+            finally { if (zipPath != null) TryDelete(zipPath); }
         }
 
         // ------------------ Extraction ------------------
@@ -364,11 +438,11 @@ namespace Ultra.Core
             if (exit != 0 || string.IsNullOrWhiteSpace(stdout))
                 throw Classify(stderr, stdout, exit);
 
-            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            var ser = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
             Dictionary<string, object> info;
             try { info = ser.Deserialize<Dictionary<string, object>>(stdout); }
-            catch (Exception ex) { throw new YtException(YtErrorKind.Other, "Не удалось разобрать ответ сервиса.", stdout + "\n" + stderr + "\n" + ex.Message); }
-            if (info == null) throw new YtException(YtErrorKind.Other, "Пустой ответ сервиса.", stderr);
+            catch (Exception ex) { throw new YtException(YtErrorKind.Other, "Не удалось разобрать ответ сервиса.", Truncate(stdout, 2000) + "\n" + Truncate(stderr, 2000) + "\n" + ex.Message); }
+            if (info == null) throw new YtException(YtErrorKind.Other, "Пустой ответ сервиса.", Truncate(stderr, 2000));
 
             if (info.ContainsKey("_type") && info["_type"] as string == "playlist")
             {
@@ -538,12 +612,26 @@ namespace Ultra.Core
         private static int Int(Dictionary<string, object> d, string k) { if (d.TryGetValue(k, out var v) && v != null) { try { return Convert.ToInt32(v, System.Globalization.CultureInfo.InvariantCulture); } catch { } } return 0; }
         private static long Long(Dictionary<string, object> d, string k) { if (d.TryGetValue(k, out var v) && v != null) { try { return Convert.ToInt64(v, System.Globalization.CultureInfo.InvariantCulture); } catch { } } return 0; }
 
+        private static string Truncate(string s, int max)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Length <= max ? s : s.Substring(0, max) + "…";
+        }
+
+        private static string CleanLine(string s, int max = 300)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            s = s.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            return s.Length <= max ? s : s.Substring(0, max - 1).TrimEnd() + "…";
+        }
+
         private static YtException Classify(string stderr, string stdout, int exit)
         {
             string e = (stderr ?? "") + "\n" + (stdout ?? "");
             string oneLine = (stderr ?? "").Split('\n').Where(l => l.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase)).Select(l => l.Substring(6).Trim()).FirstOrDefault()
                              ?? (stderr ?? "").Trim().Split('\n').LastOrDefault() ?? "Неизвестная ошибка";
-            string low = e.ToLowerInvariant();
+            oneLine = CleanLine(oneLine);
+            string low = (e.Length > 200000 ? e.Substring(0, 200000) : e).ToLowerInvariant();
             YtErrorKind kind = YtErrorKind.Other;
             if (low.Contains("unsupported url")) kind = YtErrorKind.Unsupported;
             else if (low.Contains("is not a valid url") || low.Contains("no video formats found")) kind = YtErrorKind.Unsupported;
@@ -553,7 +641,7 @@ namespace Ultra.Core
             else if (low.Contains("live event") || low.Contains("starting soon") || low.Contains("premieres in")) kind = YtErrorKind.Live;
             else if (low.Contains("timed out") || low.Contains("getaddrinfo") || low.Contains("connection") || low.Contains("network") || low.Contains("unable to download webpage") || low.Contains("http error 5") || low.Contains("name or service not known")) kind = YtErrorKind.Network;
             else if (low.Contains("video unavailable") || low.Contains("has been removed") || low.Contains("is unavailable") || low.Contains("http error 404")) kind = YtErrorKind.Unsupported;
-            return new YtException(kind, oneLine, e);
+            return new YtException(kind, oneLine, Truncate(e, 8192));
         }
 
         /// <summary>Quotes a single argument using the Windows command-line rules (net48 has no ArgumentList).</summary>
@@ -600,6 +688,8 @@ namespace Ultra.Core
         {
             try
             {
+                // Do not run taskkill on a PID that already exited (the PID may have been reused).
+                if (p == null || p.HasExited) return;
                 var psi = new ProcessStartInfo
                 {
                     FileName = Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
@@ -617,8 +707,12 @@ namespace Ultra.Core
                 }
             }
             catch { }
-            try { if (!p.HasExited) p.Kill(); } catch { }
+            try { if (p != null && !p.HasExited) p.Kill(); } catch { }
         }
+
+        // Capture limits: a hostile/buggy tool must not be able to exhaust memory via unbounded output.
+        private const int MaxStdoutChars = 4 * 1024 * 1024;
+        private const int MaxStderrChars = 1024 * 1024;
 
         public static void RunProcess(string exe, IEnumerable<string> args, string workDir, CancellationToken ct, out string stdout, out string stderr, out int exit, Action<string> onProgress = null)
         {
@@ -632,11 +726,11 @@ namespace Ultra.Core
             var sbOut = new StringBuilder(); var sbErr = new StringBuilder();
             using (var p = new Process { StartInfo = psi })
             {
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (sbOut) sbOut.AppendLine(e.Data); };
+                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (sbOut) { if (sbOut.Length < MaxStdoutChars) sbOut.AppendLine(e.Data); } };
                 p.ErrorDataReceived += (s, e) =>
                 {
                     if (e.Data == null) return;
-                    lock (sbErr) sbErr.AppendLine(e.Data);
+                    lock (sbErr) { if (sbErr.Length < MaxStderrChars) sbErr.AppendLine(e.Data); }
                     if (onProgress != null && e.Data.StartsWith("[download]", StringComparison.OrdinalIgnoreCase) == false) onProgress(e.Data);
                 };
                 p.Start();

@@ -7,18 +7,30 @@ namespace Ultra.Core
 {
     internal static class ZipExtract
     {
+        private const long MaxEntryBytes = 512L * 1024 * 1024;
+        private const long MaxTotalBytes = 1024L * 1024 * 1024;
+
         public static void ExtractZip(string zipPath, string destDir, Func<string, bool> filter, System.Threading.CancellationToken ct)
         {
             Directory.CreateDirectory(destDir);
+            // Trailing separator anchors the prefix check: without it "C:\dest-evil" would pass for "C:\dest".
+            string destFull = Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string destPrefix = destFull + Path.DirectorySeparatorChar;
+            long total = 0;
             using (var zip = ZipFile.OpenRead(zipPath))
             {
                 foreach (var entry in zip.Entries)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (entry.FullName.EndsWith("/")) continue;
+                    if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\")) continue;
                     if (filter != null && !filter(entry.FullName)) continue;
-                    string target = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
-                    if (!target.StartsWith(Path.GetFullPath(destDir), StringComparison.OrdinalIgnoreCase)) continue;
+                    string target;
+                    try { target = Path.GetFullPath(Path.Combine(destFull, entry.FullName)); }
+                    catch { continue; } // invalid characters or malformed path → skip the entry
+                    if (!target.StartsWith(destPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (entry.Length > MaxEntryBytes) throw new InvalidDataException("Zip entry is too large: " + entry.Name);
+                    total += entry.Length;
+                    if (total > MaxTotalBytes) throw new InvalidDataException("Zip archive is too large to extract.");
                     Directory.CreateDirectory(Path.GetDirectoryName(target));
                     entry.ExtractToFile(target, true);
                 }

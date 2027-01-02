@@ -46,7 +46,7 @@ namespace Ultra.Core
         public bool AspectLock = false;        // keep the window at the video's exact aspect ratio
         public bool AutoCheckUpdates = true;   // check GitHub Releases for a new Ultra version on launch
         public string UpdateLastCheck = "";     // UTC timestamp of the last update check
-        public bool McpServer = true;           // local control channel (named pipe) for MCP clients (Multitool, OpenCode)
+        public bool McpServer = false;          // local control channel (named pipe) for MCP clients (Multitool, OpenCode)
         public bool LogVolume = false;          // logarithmic volume taper (slider position & step keys)
         public bool TranscribeAutoClean = true; // purge transcription cache files older than 7 days
         public string TranscribeLang = "auto";  // "auto" or a TinyASR base language code (ru, en, …)
@@ -97,6 +97,9 @@ namespace Ultra.Core
             }
         }
 
+        private const int MaxSettingsBytes = 1024 * 1024;
+        private const int MaxJsonChars = 1024 * 1024;
+
         public static Settings Load()
         {
             string dir = ResolveDataDir();
@@ -106,15 +109,32 @@ namespace Ultra.Core
                 string file = Path.Combine(dir, "settings.json");
                 if (File.Exists(file))
                 {
-                    var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                    var dict = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
-                    if (dict != null) Apply(s, dict);
+                    var fi = new FileInfo(file);
+                    if (fi.Length > 0 && fi.Length <= MaxSettingsBytes)
+                    {
+                        var ser = new JavaScriptSerializer { MaxJsonLength = MaxJsonChars };
+                        var dict = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+                        if (dict != null) Apply(s, dict);
+                    }
                 }
             }
-            catch { /* corrupted settings → defaults */ }
+            catch (Exception ex) { LogError("settings load failed", ex, dir); /* corrupted settings → defaults */ }
             s.DataDir = dir;
             Current = s;
             return s;
+        }
+
+        internal static void LogError(string what, Exception ex, string dir = null)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir))
+                    dir = Current != null && !string.IsNullOrEmpty(Current.DataDir) ? Current.DataDir : ResolveDataDir();
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "settings-error.log"),
+                    $"[{DateTime.Now:O}] {what}: {ex?.Message}{Environment.NewLine}", Encoding.UTF8);
+            }
+            catch { }
         }
 
         private static bool? BoolVal(object v)
@@ -208,8 +228,7 @@ namespace Ultra.Core
         {
             try
             {
-                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                var sb = new StringBuilder();
+                var ser = new JavaScriptSerializer { MaxJsonLength = MaxJsonChars };
                 // Serialize manually to keep PascalCase & avoid ignoring runtime fields
                 var d = new Dictionary<string, object>
                 {
@@ -230,7 +249,7 @@ namespace Ultra.Core
                 };
                 AtomicWrite(SettingsPath, ser.Serialize(d));
             }
-            catch { }
+            catch (Exception ex) { LogError("settings save failed", ex); }
         }
 
         public void ResetDefaults()
@@ -274,21 +293,32 @@ namespace Ultra.Core
             }
         }
 
-        /// <summary>Write to a temp file and replace atomically so a crash never corrupts data.</summary>
+        /// <summary>Write to a unique temp file and replace atomically so a crash never corrupts data
+        /// and concurrent writers cannot clobber each other's temp file.</summary>
         public static void AtomicWrite(string path, string content)
         {
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, content, new UTF8Encoding(false));
-            if (File.Exists(path))
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                try { File.Replace(tmp, path, null, true); }
-                catch
+                File.WriteAllText(tmp, content, new UTF8Encoding(false));
+                if (File.Exists(path))
                 {
-                    try { File.Delete(path); } catch { }
-                    File.Move(tmp, path);
+                    try { File.Replace(tmp, path, null, true); return; }
+                    catch
+                    {
+                        // Replace can fail on some file systems / filters; overwrite in place instead
+                        // (do not delete the old file first, so a failure keeps the previous settings).
+                        File.Copy(tmp, path, true);
+                    }
                 }
+                else File.Move(tmp, path);
             }
-            else File.Move(tmp, path);
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
         }
     }
 }

@@ -239,19 +239,19 @@ namespace Ultra.Controls
 
         // ================= Appearance =================
         /// <summary>Instant light/dark switch from the「Строфы」title bar capsule.</summary>
-        public void SwitchTheme(bool dark)
+        public void SwitchTheme(bool dark, bool rebuildSettings = true)
         {
             string want = dark ? "dark" : "light";
             if (S.Theme == want) return;
             _topBar?.AnimateTheme(dark);
             S.Theme = want;
-            OnSettingsChanged();
+            OnSettingsChanged(rebuildSettings);
         }
 
         /// <summary>Two-state theme switch: any click on the sun/moon capsule flips the theme.</summary>
         public void ToggleTheme() => SwitchTheme(!(Theme.Current != null && Theme.Current.Dark));
 
-        public void ApplyAppearance()
+        public void ApplyAppearance(bool rebuildSettings = true)
         {
             var t = Theme.Current;
             BackColor = t.Bg;
@@ -261,33 +261,80 @@ namespace Ultra.Controls
             _videoBar.ApplyStyle(); _audioBar.ApplyStyle();
             _queuePanel.ApplyStyle();
             _settingsPanel.BackColor = t.Bg;
-            if (_settingsPanel.Visible) _settingsPanel.Rebuild();
+            if (rebuildSettings && _settingsPanel.Visible) _settingsPanel.Rebuild();
             _topBar.Invalidate();
             _compact?.Invalidate();
             UpdateTrayIcon();
             Invalidate(true);
         }
 
-        public void OnSettingsChanged()
+        // Snapshot of the settings that were last applied, so OnSettingsChanged can skip expensive work
+        // (theme cache reset, mpv calls, full layout, settings-panel rebuild) for unrelated toggles.
+        private bool _settingsApplied;
+        private string _appliedTheme, _appliedAccent, _appliedStyle, _appliedHwdec, _appliedSubKey, _appliedSeekKey;
+        private int _appliedOverlayOpacity;
+        private bool _appliedLite, _appliedAspectLock, _appliedMcp, _appliedMinimizeToTray;
+
+        public void OnSettingsChanged() => OnSettingsChanged(true);
+
+        public void OnSettingsChanged(bool rebuildSettingsPanel)
         {
-            Theme.Apply(S);
+            var s = S;
+            if (s == null) return;
+            bool first = !_settingsApplied;
+            bool appearance = first || _appliedTheme != s.Theme || _appliedAccent != s.Accent
+                              || _appliedStyle != s.Style || _appliedLite != s.LiteMode;
+            bool hwChanged = first || _appliedHwdec != s.Hwdec;
+            string subKey = string.Concat(s.SubFont, "\n", s.SubSize, "\n", s.SubStyle, "\n", s.SubColor, "\n",
+                s.SubPos, "\n", s.SubDelay.ToString("R", System.Globalization.CultureInfo.InvariantCulture), "\n", s.AutoSubs ? "1" : "0");
+            bool subChanged = first || _appliedSubKey != subKey;
+            bool opacityChanged = !first && _appliedOverlayOpacity != s.OverlayOpacity;
+            string seekKey = s.SeekStepBack + "/" + s.SeekStepFwd;
+            bool seekChanged = !first && _appliedSeekKey != seekKey;
+            bool aspectChanged = !first && _appliedAspectLock != s.AspectLock;
+            bool mcpChanged = first || _appliedMcp != s.McpServer;
+            bool trayChanged = !first && _appliedMinimizeToTray != s.MinimizeToTray;
+
+            _settingsApplied = true;
+            _appliedTheme = s.Theme; _appliedAccent = s.Accent; _appliedStyle = s.Style; _appliedLite = s.LiteMode;
+            _appliedHwdec = s.Hwdec; _appliedSubKey = subKey; _appliedOverlayOpacity = s.OverlayOpacity;
+            _appliedSeekKey = seekKey; _appliedAspectLock = s.AspectLock;
+            _appliedMcp = s.McpServer; _appliedMinimizeToTray = s.MinimizeToTray;
+
+            if (appearance) Theme.Apply(s);
             if (_ready)
             {
-                Player.SetHwdec(S.Hwdec);
-                Player.ApplySubStyle();
+                if (hwChanged) Player.SetHwdec(s.Hwdec);
+                if (subChanged) Player.ApplySubStyle();
             }
-            ApplyAppearance();
-            if (_current != null && _audioMode && !_current.IsOnline)
+            if (appearance)
             {
-                if (S.LiteMode) { _audioMeta = null; SetCover(null); ApplyAudioInfo(_current); }
-                else if (_audioMeta == null) StartMetadataLoad(_current);
+                ApplyAppearance(rebuildSettingsPanel);
+                if (_current != null && _audioMode && !_current.IsOnline)
+                {
+                    if (s.LiteMode) { _audioMeta = null; SetCover(null); ApplyAudioInfo(_current); }
+                    else if (_audioMeta == null) StartMetadataLoad(_current);
+                }
+                LayoutChildren();
+                if (s.AspectLock) ApplyAspectLockToWindow();
+                UpdateVideoAlign();
+                Invalidate(true);
             }
-            LayoutChildren();
-            if (S.AspectLock) ApplyAspectLockToWindow();
-            UpdateVideoAlign();
-            try { McpServer.Sync(this); } catch { }
-            S.Save();
-            Invalidate(true);
+            else
+            {
+                if (opacityChanged) { _videoBar.ApplyStyle(); _audioBar.ApplyStyle(); }
+                if (seekChanged) { _videoBar.RefreshButtons(); _audioBar.RefreshButtons(); }
+                if (aspectChanged)
+                {
+                    UpdateVideoAlign();
+                    if (s.AspectLock) ApplyAspectLockToWindow();
+                }
+            }
+            if (mcpChanged) { try { McpServer.Sync(this); } catch { } }
+            if (trayChanged) { try { UpdateTrayIcon(); } catch { } }
+            // Debounced save: dragging sliders / toggling several options no longer rewrites settings.json each time.
+            if (_saveTimer != null) { _saveTimer.Stop(); _saveTimer.Start(); }
+            else { try { s.Save(); } catch { } }
         }
 
         public void OnHistoryCleared()
@@ -955,7 +1002,12 @@ namespace Ultra.Controls
             try { RemoveTrayIcon(); } catch { }
             try { Player?.Dispose(); } catch { }
             try { _compact?.Dispose(); } catch { }
-            BeginInvoke((Action)(() => Application.Exit()));
+            try
+            {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)(() => Application.Exit()));
+                else Application.Exit();
+            }
+            catch { try { Application.Exit(); } catch { } }
         }
     }
 }

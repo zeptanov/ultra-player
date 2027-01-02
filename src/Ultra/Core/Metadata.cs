@@ -101,7 +101,7 @@ namespace Ultra.Core
             int ver = hdr[3];
             int flags = hdr[5];
             int size = (hdr[6] << 21) | (hdr[7] << 14) | (hdr[8] << 7) | hdr[9];
-            if (size <= 0 || size > 120 * 1024 * 1024) return 0;
+            if (size <= 0 || size > 32 * 1024 * 1024) return 0;
             var data = new byte[size];
             int read = 0;
             while (read < size) { int n = fs.Read(data, read, size - read); if (n <= 0) break; read += n; }
@@ -206,17 +206,17 @@ namespace Ultra.Core
                 var lenb = new byte[3];
                 if (fs.Read(lenb, 0, 3) < 3) break;
                 int len = (lenb[0] << 16) | (lenb[1] << 8) | lenb[2];
-                if (type == 0 && first)
+                if (type == 0 && first && len >= 18 && len <= 64 * 1024)
                 {
                     var si = new byte[len];
-                    if (fs.Read(si, 0, len) == len && len >= 18)
+                    if (fs.Read(si, 0, len) == len)
                     {
                         int rate = (si[10] << 12) | (si[11] << 4) | (si[12] >> 4);
                         long total = ((long)(si[13] & 0x0F) << 32) | ((long)si[14] << 24) | ((long)si[15] << 16) | ((long)si[16] << 8) | si[17];
                         if (rate > 0) m.Duration = (double)total / rate;
                     }
                 }
-                else if (type == 4)
+                else if (type == 4 && len <= 4 * 1024 * 1024)
                 {
                     var blk = new byte[len];
                     if (fs.Read(blk, 0, len) == len) ParseVorbisComment(blk, m);
@@ -429,21 +429,35 @@ namespace Ultra.Core
             while (fs.Position + 8 <= len)
             {
                 var h = new byte[8];
-                fs.Read(h, 0, 8);
+                if (fs.Read(h, 0, 8) < 8) break;
                 string type = Encoding.ASCII.GetString(h, 0, 4);
                 int size = BitConverter.ToInt32(h, 4);
+                if (size < 0) break; // malformed/streamed chunk size: stop instead of seeking backwards
                 if (type == "fmt " && size >= 16)
                 {
-                    var f = new byte[size];
-                    fs.Read(f, 0, size);
-                    int byteRate = BitConverter.ToInt32(f, 8);
-                    if (byteRate > 0) m.Duration = (len - 44) / (double)byteRate;
+                    // Only the byteRate field (offset 8..11) is needed: never allocate the whole chunk.
+                    int want = Math.Min(size, 64);
+                    var f = new byte[want];
+                    int got = 0;
+                    while (got < want) { int n = fs.Read(f, got, want - got); if (n <= 0) break; got += n; }
+                    if (got >= 12)
+                    {
+                        int byteRate = BitConverter.ToInt32(f, 8);
+                        if (byteRate > 0) m.Duration = (len - 44) / (double)byteRate;
+                    }
+                    long rest = (long)size - got;
+                    if (rest > 0) fs.Position += rest;
                 }
                 else if (type == "LIST")
                 {
-                    var l = new byte[Math.Min(size, 1 << 20)];
-                    fs.Read(l, 0, l.Length);
+                    int cap = Math.Min(size, 1 << 20);
+                    var l = new byte[cap];
+                    int got = 0;
+                    while (got < cap) { int n = fs.Read(l, got, cap - got); if (n <= 0) break; got += n; }
+                    if (got < cap) { Array.Resize(ref l, got); }
                     ParseInfoList(l, m);
+                    long rest = (long)size - got;
+                    if (rest > 0) fs.Position += rest;
                 }
                 else fs.Position += size;
                 if ((size & 1) == 1) fs.Position++;

@@ -470,6 +470,12 @@ namespace Ultra.Controls
             base.OnFormClosing(e);
         }
 
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (!Visible && _marquee != null && _marquee.Enabled) _marquee.Stop();
+        }
+
         // ================= Result actions =================
         private string DefaultSaveDir()
         {

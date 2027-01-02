@@ -469,6 +469,18 @@ namespace Ultra.Core
             try { full = Path.GetFullPath(sourcePath) ?? sourcePath; } catch { full = sourcePath ?? ""; }
             uint hash = 2166136261;
             foreach (byte b in Encoding.UTF8.GetBytes(full.ToLowerInvariant())) { hash ^= b; hash *= 16777619; }
+            // Include size and modification time so a replaced/edited file never reuses a stale transcript.
+            long size = 0; long ticks = 0;
+            try
+            {
+                var fi = new FileInfo(full);
+                if (fi.Exists) { size = fi.Length; ticks = fi.LastWriteTimeUtc.Ticks; }
+            }
+            catch { }
+            foreach (byte b in Encoding.UTF8.GetBytes(size.ToString(CultureInfo.InvariantCulture) + ":" + ticks.ToString(CultureInfo.InvariantCulture)))
+            {
+                hash ^= b; hash *= 16777619;
+            }
             return safe + "_" + hash.ToString("x8");
         }
 
@@ -675,71 +687,147 @@ namespace Ultra.Core
             // Models bundled with the installer are used directly — no copy, no network.
             if (!ignoreBundled && BundledModelExists(info.FileName)) return Path.Combine(BundledModelsDir, info.FileName);
             Directory.CreateDirectory(ModelsDir);
-            string tmp = path + ".part";
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".part";
+            string gzTmp = tmp + ".gz";
             string stage = "Загрузка: " + info.Title;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             long lastReport = -500;
             try
             {
                 report?.Invoke(stage, 0);
-                try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+                try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch { }
                 var req = (HttpWebRequest)WebRequest.Create(info.Url);
                 req.UserAgent = "Ultra/" + Settings.AppVersion;
                 req.Timeout = 30000;
                 req.ReadWriteTimeout = 30000;
                 req.AllowAutoRedirect = true;
+                long netBytes = 0;
                 using (ct.Register(() => { try { req.Abort(); } catch { } }))
                 {
                     using (var resp = (HttpWebResponse)req.GetResponse())
                     using (var net = resp.GetResponseStream())
                     using (var counted = new ProgressStream(net, got =>
                     {
+                        netBytes += got;
                         long total = resp.ContentLength;
-                        int pct = total > 0 ? (int)Math.Min(99, got * 100 / total) : -1;
+                        int pct = total > 0 ? (int)Math.Min(99, netBytes * 100 / total) : -1;
                         if (sw.ElapsedMilliseconds - lastReport >= 120)
                         {
                             lastReport = sw.ElapsedMilliseconds;
                             report?.Invoke(stage, pct);
                         }
                     }))
-                    using (var gz = new GZipStream(counted, CompressionMode.Decompress))
-                    using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
                     {
-                        byte[] buf = new byte[1 << 16];
-                        int n;
-                        while ((n = gz.Read(buf, 0, buf.Length)) > 0)
+                        // Save the compressed payload first so its integrity can be checked before unpacking.
+                        using (var gzFile = new FileStream(gzTmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
                         {
-                            ct.ThrowIfCancellationRequested();
-                            fs.Write(buf, 0, n);
+                            byte[] buf = new byte[1 << 16];
+                            int n;
+                            while ((n = counted.Read(buf, 0, buf.Length)) > 0)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                gzFile.Write(buf, 0, n);
+                            }
                         }
+                        long contentLen = resp.ContentLength;
+                        if (contentLen > 0 && netBytes != contentLen)
+                            throw new InvalidDataException("Загрузка прервана: получено " + netBytes + " из " + contentLen + " байт.");
                     }
                 }
                 ct.ThrowIfCancellationRequested();
-                if (File.Exists(path)) { try { File.Delete(path); } catch { } }
-                File.Move(tmp, path);
+                // Sanity-check the compressed payload: gzip magic and size close to the catalog value.
+                long gzLen = 0;
+                try { gzLen = new FileInfo(gzTmp).Length; } catch { }
+                if (gzLen < 32) throw new InvalidDataException("Файл модели повреждён (пустой архив).");
+                var magic = new byte[2];
+                using (var chk = new FileStream(gzTmp, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (chk.Read(magic, 0, 2) < 2 || magic[0] != 0x1F || magic[1] != 0x8B)
+                        throw new InvalidDataException("Файл модели повреждён (не gzip).");
+                }
+                if (info.ApproxBytes > 0)
+                {
+                    long min = info.ApproxBytes - Math.Max(4096, info.ApproxBytes / 10);
+                    long max = info.ApproxBytes + Math.Max(4096, info.ApproxBytes / 10);
+                    if (gzLen < min || gzLen > max)
+                        throw new InvalidDataException("Размер загруженной модели не совпадает с ожидаемым.");
+                }
+                using (var gz = new GZipStream(new FileStream(gzTmp, FileMode.Open, FileAccess.Read, FileShare.Read), CompressionMode.Decompress))
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+                {
+                    const long MaxModelBytes = 2L * 1024 * 1024 * 1024; // unpacking cap against malformed archives
+                    byte[] buf = new byte[1 << 16];
+                    long totalOut = 0;
+                    int n;
+                    while ((n = gz.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        totalOut += n;
+                        if (totalOut > MaxModelBytes) throw new InvalidDataException("Распакованная модель слишком большая.");
+                        fs.Write(buf, 0, n);
+                    }
+                    if (totalOut <= 1024) throw new InvalidDataException("Файл модели повреждён (слишком маленький).");
+                }
+                ct.ThrowIfCancellationRequested();
+                // Swap the verified file in only after the new one is fully written; the previous model
+                // stays in place until then so a failed/cancelled download never destroys a working model.
+                try
+                {
+                    if (File.Exists(path)) File.Replace(tmp, path, null);
+                    else File.Move(tmp, path);
+                }
+                catch
+                {
+                    // Fallback for filesystems where File.Replace is unavailable: move old aside, swap, roll back on error.
+                    string old = path + ".old";
+                    try { if (File.Exists(old)) File.Delete(old); } catch { }
+                    bool hadOld = File.Exists(path);
+                    if (hadOld) File.Move(path, old);
+                    try
+                    {
+                        File.Move(tmp, path);
+                        if (hadOld) TryDeleteFile(old);
+                    }
+                    catch
+                    {
+                        if (hadOld) { try { if (File.Exists(path)) File.Delete(path); } catch { } try { File.Move(old, path); } catch { } }
+                        throw;
+                    }
+                }
+                TryDeleteFile(gzTmp);
                 report?.Invoke(stage, 100);
                 return path;
             }
-            catch (OperationCanceledException) { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } throw; }
+            catch (OperationCanceledException) { Cleanup(); throw; }
             catch (WebException we)
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                Cleanup();
                 if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                 string reason = we.Status == WebExceptionStatus.Timeout ? "превышено время ожидания" : (we.Message ?? "ошибка сети");
                 throw new InvalidOperationException("Не удалось загрузить " + info.Title + " (" + info.FileName + "): " + reason, we);
             }
             catch (IOException)
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                Cleanup();
                 if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                 throw;
             }
             catch
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                Cleanup();
                 throw;
             }
+
+            void Cleanup()
+            {
+                TryDeleteFile(tmp);
+                TryDeleteFile(gzTmp);
+            }
+        }
+
+        private static void TryDeleteFile(string f)
+        {
+            try { if (!string.IsNullOrEmpty(f) && File.Exists(f)) File.Delete(f); } catch { }
         }
 
         // ================= Headless audio extraction (libmpv -> WAV float32 mono 16 kHz) =================
@@ -967,7 +1055,7 @@ namespace Ultra.Core
             IntPtr asrModels = IntPtr.Zero, asrFile = IntPtr.Zero, lid = IntPtr.Zero;
             Mpv mpv = null;
             var reader = new WavReader();
-            var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            var serializer = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
             bool cacheWritten = false;
             try
             {
@@ -1599,18 +1687,25 @@ namespace Ultra.Core
         /// <summary>Writes UTF-8 (with BOM) atomically so Notepad and subtitle players read it correctly.&lt;/summary>
         private static void AtomicWriteBom(string path, string content)
         {
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, content ?? "", new UTF8Encoding(true));
-            if (File.Exists(path))
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                try { File.Replace(tmp, path, null, true); }
-                catch
+                File.WriteAllText(tmp, content ?? "", new UTF8Encoding(true));
+                if (File.Exists(path))
                 {
-                    try { File.Delete(path); } catch { }
-                    File.Move(tmp, path);
+                    try { File.Replace(tmp, path, null, true); }
+                    catch
+                    {
+                        try { File.Delete(path); } catch { }
+                        File.Move(tmp, path);
+                    }
                 }
+                else File.Move(tmp, path);
             }
-            else File.Move(tmp, path);
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
         }
 
         private static string SanitizeFileName(string name)

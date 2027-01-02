@@ -44,6 +44,39 @@ namespace Ultra.Controls
             return null;
         }
 
+        private static readonly HashSet<string> McpMediaExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts", ".mpg", ".mpeg", ".wmv", ".flv", ".3gp",
+            ".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma",
+        };
+
+        /// <summary>Validates a local media path passed through the control channel: must be an existing,
+        /// non-empty file with a known audio/video extension. Returns the canonical full path or null.</summary>
+        private static string NormalizeLocalMediaPath(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path)) return null;
+                path = path.Trim().Trim('"');
+                if (path.Length == 0 || path.Length > 4096) return null;
+                if (path.IndexOf("://", StringComparison.Ordinal) >= 0) return null;
+                string full = Path.GetFullPath(path);
+                if (!File.Exists(full)) return null;
+                if (!McpMediaExtensions.Contains(Path.GetExtension(full))) return null;
+                return new FileInfo(full).Length > 0 ? full : null;
+            }
+            catch { return null; }
+        }
+
+        private static bool ValidLanguageCode(string lang)
+        {
+            if (string.IsNullOrEmpty(lang) || lang.Length > 16) return false;
+            foreach (char c in lang)
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+                    return false;
+            return true;
+        }
+
         private Dictionary<string, object> RunMcpCommandCore(string cmd, Dictionary<string, object> args)
         {
             cmd = (cmd ?? "").Trim().ToLowerInvariant();
@@ -59,6 +92,7 @@ namespace Ultra.Controls
                     string target = ArgStr(args, "path") ?? ArgStr(args, "url") ?? ArgStr(args, "target");
                     if (string.IsNullOrWhiteSpace(target)) throw new ArgumentException("path (file, folder or URL) is required");
                     target = target.Trim().Trim('"');
+                    if (target.Length == 0 || target.Length > 4096) throw new ArgumentException("path is too long");
                     return OpenFromMcp(target, cmd == "open_url" || IsUrl(target));
                 }
 
@@ -204,22 +238,24 @@ namespace Ultra.Controls
                     string path = ArgStr(args, "path");
                     if (!string.IsNullOrWhiteSpace(path))
                     {
-                        path = path.Trim().Trim('"');
-                        if (!TinyAsr.IsLocalSource(path)) throw new ArgumentException("Local media file not found: " + path);
-                        try { path = Path.GetFullPath(path); } catch { }
+                        // Only existing local media files with a known audio/video extension are accepted.
+                        path = NormalizeLocalMediaPath(path);
+                        if (path == null) throw new ArgumentException("Local media file not found or unsupported format");
                     }
                     else
                     {
-                        if (_current == null || _current.IsOnline || string.IsNullOrEmpty(_current.Source) || !TinyAsr.IsLocalSource(_current.Source))
+                        if (_current == null || _current.IsOnline || string.IsNullOrEmpty(_current.Source))
                             throw new InvalidOperationException("No local media is open; pass path (a local video or audio file)");
-                        path = Path.GetFullPath(_current.Source);
+                        path = NormalizeLocalMediaPath(_current.Source);
+                        if (path == null) throw new InvalidOperationException("The current item is not a supported local media file");
                     }
-                    if (_transcribeJob != null) throw new InvalidOperationException("A transcription job is already running: " + _transcribeJob.SourceName);
+                    if (_transcribeJob != null) throw new InvalidOperationException("A transcription job is already running: " + Path.GetFileName(_transcribeJob.SourceName ?? ""));
                     if (!TinyAsr.IsAvailable) throw new InvalidOperationException("Speech recognition component (tinyasr.dll) is not available");
-                    string lang = ArgStr(args, "lang") ?? ArgStr(args, "language");
-                    if (string.IsNullOrWhiteSpace(lang)) lang = "auto";
+                    string lang = (ArgStr(args, "lang") ?? ArgStr(args, "language") ?? "").Trim();
+                    if (lang.Length == 0) lang = "auto";
+                    if (!ValidLanguageCode(lang)) throw new ArgumentException("Invalid language code");
                     bool paragraphs = ArgBool(args, "paragraphs") ?? (S != null ? S.TranscribePara : true);
-                    var job = StartTranscribeJob(path, lang.Trim(), paragraphs);
+                    var job = StartTranscribeJob(path, lang, paragraphs);
                     if (job == null) throw new InvalidOperationException("A transcription job is already running");
                     return McpTranscribeStatus();
                 }
@@ -249,21 +285,28 @@ namespace Ultra.Controls
             string kind;
             if (asUrl)
             {
-                if (!IsUrl(target)) throw new ArgumentException("Not a valid URL: " + target);
+                // IsUrl accepts only absolute http/https links with a host.
+                if (!IsUrl(target)) throw new ArgumentException("Not a valid http(s) URL");
                 OpenUrl(target, null);
                 kind = "url";
             }
-            else if (Directory.Exists(target))
+            else
             {
-                OpenFolder(target);
-                kind = "folder";
+                string full;
+                try { full = Path.GetFullPath(target); } catch { throw new ArgumentException("Invalid file or folder path"); }
+                if (Directory.Exists(full))
+                {
+                    OpenFolder(full);
+                    kind = "folder";
+                }
+                else if (File.Exists(full))
+                {
+                    ActOpenFiles(new[] { full });
+                    kind = "file";
+                }
+                else throw new ArgumentException("File or folder not found");
+                target = full;
             }
-            else if (File.Exists(target))
-            {
-                ActOpenFiles(new[] { target });
-                kind = "file";
-            }
-            else throw new ArgumentException("File or folder not found: " + target);
             return new Dictionary<string, object> { { "accepted", true }, { "target", target }, { "kind", kind } };
         }
 

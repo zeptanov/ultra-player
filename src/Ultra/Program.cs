@@ -39,7 +39,8 @@ namespace Ultra
             Perf.Mark("process start");
             try
             {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                // TLS 1.2 only: TLS 1.0/1.1 are deprecated and vulnerable to downgrade attacks.
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 ServicePointManager.DefaultConnectionLimit = 8;
             }
             catch { }
@@ -87,6 +88,39 @@ namespace Ultra
             }
         }
 
+        // Limits for the single-instance argument channel: a hostile local process must not be able
+        // to make the listener allocate unbounded strings or forward an excessive argument list.
+        private const int MaxPipeLineChars = 8192;
+        private const int MaxPipeArgs = 64;
+        private const int MaxPipeTotalChars = 512 * 1024;
+
+        private static NamedPipeServerStream CreatePipeServer()
+        {
+            // Restrict the pipe ACL to the current user so other sessions cannot inject arguments.
+            var security = McpServer.CreateUserPipeSecurity();
+            return security != null
+                ? new NamedPipeServerStream(PipeName + ProfileSuffix(), PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None, 0, 0, security)
+                : new NamedPipeServerStream(PipeName + ProfileSuffix(), PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None);
+        }
+
+        /// <summary>Reads one line without letting the peer send an unbounded string. Returns null at EOF.</summary>
+        private static string ReadLineLimited(TextReader reader, int maxChars, out bool tooLong)
+        {
+            tooLong = false;
+            var sb = new StringBuilder(Math.Min(256, maxChars));
+            bool any = false;
+            int c;
+            while ((c = reader.Read()) >= 0)
+            {
+                any = true;
+                if (c == '\n') break;
+                if (c == '\r') continue;
+                if (sb.Length < maxChars) sb.Append((char)c);
+                else tooLong = true;
+            }
+            return any ? sb.ToString() : null;
+        }
+
         private static void StartPipeServer()
         {
             var t = new Thread(() =>
@@ -95,14 +129,23 @@ namespace Ultra
                 {
                     try
                     {
-                        using (var server = new NamedPipeServerStream(PipeName + ProfileSuffix(), PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None))
+                        using (var server = CreatePipeServer())
                         {
                             server.WaitForConnection();
                             var list = new List<string>();
+                            int totalChars = 0;
                             using (var sr = new StreamReader(server, Encoding.UTF8))
                             {
-                                string line;
-                                while ((line = sr.ReadLine()) != null) { if (line.Length > 0 && line != "--activate") list.Add(line); }
+                                while (true)
+                                {
+                                    string line = ReadLineLimited(sr, MaxPipeLineChars, out bool tooLong);
+                                    if (line == null) break;
+                                    if (tooLong) break; // drop oversized lines and close the connection
+                                    if (line.Length == 0 || line == "--activate") continue;
+                                    totalChars += line.Length;
+                                    if (list.Count >= MaxPipeArgs || totalChars > MaxPipeTotalChars) break;
+                                    list.Add(line);
+                                }
                             }
                             var arr = list.ToArray();
                             var m = _main;
@@ -112,7 +155,7 @@ namespace Ultra
                                 // (e.g. from the tray or minimized), so always forward.
                                 try
                                 {
-                                    if (m.IsHandleCreated) m.BeginInvoke((Action)(() => m.HandleExternalArgs(arr)));
+                                    if (m.IsHandleCreated && !m.IsDisposed) m.BeginInvoke((Action)(() => { try { m.HandleExternalArgs(arr); } catch { } }));
                                 }
                                 catch { }
                             }

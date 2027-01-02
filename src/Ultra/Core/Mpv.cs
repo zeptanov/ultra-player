@@ -151,7 +151,7 @@ namespace Ultra.Core
             try
             {
                 var h = GCHandle.FromIntPtr(data);
-                if (h.Target is Mpv m) m._wake.Set();
+                if (h.IsAllocated && h.Target is Mpv m) m._wake.Set();
             }
             catch { }
         }
@@ -353,18 +353,30 @@ namespace Ultra.Core
             if (_stopping) return;
             _stopping = true;
             IntPtr ctx = _ctx;
-            _ctx = IntPtr.Zero;
+            _ctx = IntPtr.Zero; // new calls see an invalid instance immediately
             try { _wake.Set(); } catch { }
             try { if (ctx != IntPtr.Zero) mpv_wakeup(ctx); } catch { }
-            try { if (_thread != null && _thread.IsAlive) _thread.Join(600); } catch { }
+            var thread = _thread;
+            _thread = null;
+            // The event loop must stop before native callbacks/handle state are released. It wakes up
+            // immediately via mpv_wakeup (or within the 250 ms wait_event timeout).
+            bool eventLoopStopped = true;
+            try { if (thread != null && thread != Thread.CurrentThread && thread.IsAlive) eventLoopStopped = thread.Join(1500); } catch { eventLoopStopped = false; }
+            // Terminate on a helper thread so a stuck network/demuxer can never hang the UI thread on exit.
+            bool destroyed = true;
             if (ctx != IntPtr.Zero)
             {
                 var t = new Thread(() => { try { mpv_terminate_destroy(ctx); } catch { } }) { IsBackground = true, Name = "mpv-destroy" };
                 t.Start();
-                t.Join(1500);
+                try { destroyed = t.Join(2500); } catch { destroyed = false; }
             }
-            if (_wakeHandle.IsAllocated) _wakeHandle.Free();
-            try { _wake.Dispose(); } catch { }
+            // Keep the GC handle / wait primitive alive if anything is still running so a late native
+            // wakeup callback or the event loop can never touch freed state (leak is preferable to a crash).
+            if (eventLoopStopped && destroyed)
+            {
+                try { if (_wakeHandle.IsAllocated) _wakeHandle.Free(); } catch { }
+                try { _wake.Dispose(); } catch { }
+            }
         }
     }
 }

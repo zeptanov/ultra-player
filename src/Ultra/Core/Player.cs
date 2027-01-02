@@ -74,7 +74,6 @@ namespace Ultra.Core
         private readonly List<string> _logRing = new List<string>(320);
         private readonly object _logLock = new object();
         private Timer _pollTimer;
-        private string _trackHash = "";
         private bool _suppressTrackEvents;
 
         // Events raised on mpv threads — the UI must marshal.
@@ -111,7 +110,7 @@ namespace Ultra.Core
                     m.Option("input-cursor", "no");
                     m.Option("cursor-autohide", "no");
                     m.Option("terminal", "no");
-                    m.Option("msg-level", "all=v,ffmpeg=error");
+                    m.Option("msg-level", "all=info,ffmpeg=error");
                     m.Option("idle", "yes");
                     m.Option("keep-open", "yes");
                     m.Option("force-window", "yes");
@@ -173,9 +172,10 @@ namespace Ultra.Core
                 Mpv.Observe("hwdec-current", Mpv.FORMAT_NONE);
                 Mpv.Observe("demuxer-cache-state", Mpv.FORMAT_NONE);
                 Mpv.Observe("paused-for-cache", Mpv.FORMAT_NONE);
-                Mpv.RequestLogLevel("v");
+                Mpv.RequestLogLevel("info");
 
-                _pollTimer = new Timer(_ => Poll(), null, 300, 300);
+                // Observed properties drive state updates; this timer is only a low-rate safety net.
+                _pollTimer = new Timer(_ => Poll(), null, 1000, 1000);
                 Ready = true;
                 return true;
             }
@@ -253,11 +253,14 @@ namespace Ultra.Core
             return lifted ? "86" : "100";
         }
 
+        private const int MaxLogLines = 320;
+
         private void OnLog(string line)
         {
             lock (_logLock)
             {
-                if (_logRing.Count > 320) _logRing.RemoveRange(0, _logRing.Count - 320);
+                // Keep at most MaxLogLines entries AFTER adding the new one (trim before Add).
+                if (_logRing.Count >= MaxLogLines) _logRing.RemoveRange(0, _logRing.Count - MaxLogLines + 1);
                 _logRing.Add(DateTime.Now.ToString("HH:mm:ss") + " " + line);
             }
             // With ULTRA_PERF=1, surface mpv warnings/errors and decode-path lines in the perf log for diagnostics.
@@ -324,15 +327,13 @@ namespace Ultra.Core
             if (!Ready || ctx == null || !ctx.IsValid || Idle) return;
             try
             {
-                Time = ctx.GetDouble("time-pos", Time);
-                string hash = ctx.Get("track-list/count") + ":" + ctx.Get("current-tracks/audio/id") + ":" + ctx.Get("current-tracks/sub/id") + ":" + ctx.Get("current-tracks/video/id") + ":" + ctx.Get("pause");
-                if (hash != _trackHash)
+                // Track list, pause flag and time-pos already arrive via observed properties; this
+                // fallback only refreshes while playback is active (or stalled on buffering).
+                if (!Paused || Buffering)
                 {
-                    _trackHash = hash;
-                    string pauseVal = ctx.Get("pause"); Paused = pauseVal == "yes";
-                    RefreshTracks();
+                    Time = ctx.GetDouble("time-pos", Time);
+                    UpdateCache(ctx);
                 }
-                UpdateCache(ctx);
             }
             catch { }
         }
@@ -462,8 +463,7 @@ namespace Ultra.Core
                 for (int i = 0; i < count; i++)
                 {
                     string type = ctx.Get($"track-list/{i}/type") ?? "";
-                    bool albumArt = ctx.Get($"track-list/{i}/albumart") == "yes";
-                    if (type == "video" && albumArt) continue;
+                    if (type == "video" && ctx.Get($"track-list/{i}/albumart") == "yes") continue;
                     var t = new TrackInfo
                     {
                         Id = (int)ctx.GetLong($"track-list/{i}/id", -1),
@@ -472,8 +472,9 @@ namespace Ultra.Core
                         Lang = ctx.Get($"track-list/{i}/lang") ?? "",
                         Codec = ctx.Get($"track-list/{i}/codec") ?? "",
                         Selected = ctx.Get($"track-list/{i}/selected") == "yes",
-                        External = ctx.Get($"track-list/{i}/external") == "yes",
-                        Channels = (int)ctx.GetLong($"track-list/{i}/demux-channel-count", 0),
+                        // Only subtitles can be external and only audio tracks have channels.
+                        External = type == "sub" && ctx.Get($"track-list/{i}/external") == "yes",
+                        Channels = type == "audio" ? (int)ctx.GetLong($"track-list/{i}/demux-channel-count", 0) : 0,
                     };
                     if (t.Id >= 0) list.Add(t);
                 }
@@ -515,7 +516,6 @@ namespace Ultra.Core
             Duration = 0;
             HasVideo = false;
             Buffering = false;
-            _trackHash = "";
             int r = Mpv.LoadFile(target, "replace", -1, opts);
             if (r < 0) ErrorOccurred?.Invoke(Mpv.ErrorString(r));
         }
